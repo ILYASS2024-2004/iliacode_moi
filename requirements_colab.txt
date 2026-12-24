@@ -1,0 +1,8 @@
+# Dependances lourdes GPU a installer UNIQUEMENT sur Google Colab (B1 & B2)
+torch
+transformers
+peft
+accelerate
+datasets
+gptqmodel
+vllm

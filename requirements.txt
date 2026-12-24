@@ -1,0 +1,14 @@
+# Dependances legeres pour tous les PC locaux (.venv)
+fastapi
+uvicorn
+sse-starlette
+pydantic
+python-dotenv
+httpx
+requests
+pytest
+numpy
+chromadb
+rank-bm25
+sentence-transformers
+ruff

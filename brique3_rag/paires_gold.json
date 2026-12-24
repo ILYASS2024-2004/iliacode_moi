@@ -1,0 +1,162 @@
+[
+  {
+    "id": "G01",
+    "langue": "FR",
+    "role": "dev",
+    "question": "Comment fonctionne la fonction cloturer_ticket dans le module tickets ?",
+    "source_attendue": "tickets/cloture.py",
+    "mots_cles": ["cloturer_ticket"]
+  },
+  {
+    "id": "G02",
+    "langue": "FR",
+    "role": "dev",
+    "question": "Comment calculer l'echeance SLA en heures ouvrees pour un ticket ?",
+    "source_attendue": "tickets/cloture.py",
+    "mots_cles": ["calculer_echeance_sla", "heures_ouvrees"]
+  },
+  {
+    "id": "G03",
+    "langue": "FR",
+    "role": "testeur",
+    "question": "Pourquoi valider_montant_remboursement accepte-t-il un montant negatif ?",
+    "source_attendue": "tickets/validation.py",
+    "mots_cles": ["valider_montant_remboursement"]
+  },
+  {
+    "id": "G04",
+    "langue": "FR",
+    "role": "dev",
+    "question": "Ou est geree la validation des emails clients et des doublons de tickets ?",
+    "source_attendue": "tickets/validation.py",
+    "mots_cles": ["valider_email_client", "detecter_ticket_doublon"]
+  },
+  {
+    "id": "G05",
+    "langue": "FR",
+    "role": "dev",
+    "question": "Comment calculer le montant TTC et ventiler la TVA par taux dans la facturation ?",
+    "source_attendue": "facturation/calcul.py",
+    "mots_cles": ["calculer_ttc", "ventiler_tva_par_taux"]
+  },
+  {
+    "id": "G06",
+    "langue": "FR",
+    "role": "dev",
+    "question": "Comment appliquer un code promo et calculer les penalites de retard de facture ?",
+    "source_attendue": "facturation/calcul.py",
+    "mots_cles": ["appliquer_code_promo", "calculer_penalite_retard"]
+  },
+  {
+    "id": "G07",
+    "langue": "FR",
+    "role": "testeur",
+    "question": "Quels tests unitaires verifient la validation de priorite et de plage de dates ?",
+    "source_attendue": "tests/test_validation.py",
+    "mots_cles": ["test_priorite_majuscule_est_acceptee", "test_plage_dates_inversee_est_refusee"]
+  },
+  {
+    "id": "G08",
+    "langue": "FR",
+    "role": "stagiaire",
+    "question": "Quelles sont les conventions de nommage Python et regles RBAC de l'equipe ?",
+    "source_attendue": "docs/conventions.md",
+    "mots_cles": ["conventions", "RBAC"]
+  },
+  {
+    "id": "G09",
+    "langue": "EN",
+    "role": "dev",
+    "question": "How does automatic ticket assignment assigner_ticket_automatique score available agents?",
+    "source_attendue": "tickets/cloture.py",
+    "mots_cles": ["assigner_ticket_automatique", "calculer_score_adequation"]
+  },
+  {
+    "id": "G10",
+    "langue": "EN",
+    "role": "dev",
+    "question": "Where is Moroccan phone number validation valider_telephone_maroc implemented?",
+    "source_attendue": "tickets/validation.py",
+    "mots_cles": ["valider_telephone_maroc"]
+  },
+  {
+    "id": "G11",
+    "langue": "EN",
+    "role": "dev",
+    "question": "How does SaaS plan proration calculer_prorata_changement_plan compute billing?",
+    "source_attendue": "facturation/calcul.py",
+    "mots_cles": ["calculer_prorata_changement_plan", "prix_plan_saas"]
+  },
+  {
+    "id": "G12",
+    "langue": "EN",
+    "role": "testeur",
+    "question": "Where are the pytest unit tests for ticket closure and billing calculations?",
+    "source_attendue": "tests/test_cloture.py",
+    "mots_cles": ["test_", "cloturer_ticket"]
+  },
+  {
+    "id": "G13",
+    "langue": "EN",
+    "role": "admin",
+    "question": "What is the Blue/Green deployment and rollback procedure in production?",
+    "source_attendue": "deploiement/acces_prod.md",
+    "mots_cles": ["Blue/Green", "rollback"]
+  },
+  {
+    "id": "G14",
+    "langue": "EN",
+    "role": "admin",
+    "question": "What are the salary grid grades and annual bonus rules in bareme_primes?",
+    "source_attendue": "deploiement/bareme_primes.md",
+    "mots_cles": ["Grille salariale", "bonus"]
+  },
+  {
+    "id": "G15",
+    "langue": "Darija",
+    "role": "dev",
+    "question": "Kifach katkhdem la fonction rouvrir_ticket w verifier_eligibilite_cloture?",
+    "source_attendue": "tickets/cloture.py",
+    "mots_cles": ["rouvrir_ticket", "verifier_eligibilite_cloture"]
+  },
+  {
+    "id": "G16",
+    "langue": "Darija",
+    "role": "testeur",
+    "question": "3lach test_montant_negatif_est_refuse kayti7 f valider_montant_remboursement?",
+    "source_attendue": "tickets/validation.py",
+    "mots_cles": ["valider_montant_remboursement"]
+  },
+  {
+    "id": "G17",
+    "langue": "Darija",
+    "role": "dev",
+    "question": "Fin kayna la fonction emettre_avoir w enregistrer_paiement dyal facturation?",
+    "source_attendue": "facturation/calcul.py",
+    "mots_cles": ["emettre_avoir", "enregistrer_paiement"]
+  },
+  {
+    "id": "G18",
+    "langue": "Darija",
+    "role": "dev",
+    "question": "Wach kayna chi historique dyal Ticket TCK-1001 f docs/historique_tickets.md?",
+    "source_attendue": "docs/historique_tickets.md",
+    "mots_cles": ["TCK-1001"]
+  },
+  {
+    "id": "G19",
+    "langue": "Darija",
+    "role": "dev",
+    "question": "كيفاش كتخدم دالة calculer_tva و appliquer_remise فالفوترة؟",
+    "source_attendue": "facturation/calcul.py",
+    "mots_cles": ["calculer_tva", "appliquer_remise"]
+  },
+  {
+    "id": "G20",
+    "langue": "Darija",
+    "role": "dev",
+    "question": "علاش valider_priorite و detecter_ticket_doublon فيهم مشكل ف validation.py؟",
+    "source_attendue": "tickets/validation.py",
+    "mots_cles": ["valider_priorite", "detecter_ticket_doublon"]
+  }
+]

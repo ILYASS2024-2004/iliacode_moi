@@ -1,0 +1,12 @@
+A vous de proposer comme vous voulez !
+
+Vous avez carte blanche sur le design, l'organisation des dossiers et le framework Frontend
+(Next.js, React + Vite, Vue, etc.) pour rendre ILIACode fort, moderne et creatif.
+
+Rappel des fonctionnalites attendues a connecter au Backend FastAPI (http://localhost:8000) :
+1. Choix du role utilisateur en 1 clic (dev / testeur / stagiaire / admin) pour montrer l'ACL en direct
+2. Detection automatique du type de demande via router_intention.py (avec possibilite de changer manuellement : fonction / tests / explication -> utilise reglages.json)
+3. Explorateur de fichiers du depot + editeur de code (ouvrir les lignes citees + vue Diff avant/apres)
+4. Chat multilingue FR / EN / Darija avec streaming en direct et citations cliquables
+5. Gestion des sessions & memoire resumee par utilisateur/role (historique de conversation + bouton Nouvelle session)
+6. Page Tableau de bord (graphiques des 48 tickets & 20 attaques, statut Canari, boutons Red-Team en direct)

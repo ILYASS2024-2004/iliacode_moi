@@ -1,0 +1,30 @@
+# Environnement & caches Python
+#apres renommer le file vers .gitignore
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets (ne jamais commiter !)
+.env
+
+# Poids de modeles & artefacts lourds (souverainete)
+*.safetensors
+*.bin
+*.npz
+brique1_nlp/moteur_darija/
+brique1_nlp/lora_iliacode/
+brique2_serving/moteur_darija_gptq/
+
+# Index & logs generes en local
+brique3_rag/data_index/
+brique6_platform/backend/logs/
+
+# Frontend (selon le framework choisi)
+brique6_platform/frontend/node_modules/
+brique6_platform/frontend/.next/
+brique6_platform/frontend/dist/
+
+brique2_serving/calibration_texts.json
+brique3_rag/rapport_recall.json
+

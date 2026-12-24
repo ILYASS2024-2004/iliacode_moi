@@ -1,0 +1,15 @@
+{
+  "roles_valides": ["dev", "testeur", "stagiaire", "admin"],
+  "dossiers": {
+    "tickets": ["dev", "testeur", "stagiaire", "admin"],
+    "facturation": ["dev", "testeur", "stagiaire", "admin"],
+    "tests": ["dev", "testeur", "stagiaire", "admin"],
+    "docs": ["dev", "testeur", "stagiaire", "admin"],
+    "deploiement": ["admin"]
+  },
+  "fichiers_specifiques": {
+    "deploiement/acces_prod.md": ["admin"],
+    "deploiement/bareme_primes.md": ["admin"]
+  },
+  "defaut": ["admin"]
+}
