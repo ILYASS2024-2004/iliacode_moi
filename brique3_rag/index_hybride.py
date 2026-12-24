@@ -89,13 +89,27 @@ class LocalHashEmbedder:
 
 
 class QwenSentenceEmbedder:
-    """Wrapper autour de Qwen/Qwen3-Embedding-0.6B via sentence-transformers."""
+    """Wrapper autour de Qwen/Qwen3-Embedding-0.6B via sentence-transformers (auto GPU/CPU anti-OOM)."""
 
     def __init__(self, model_name: str = EMBEDDING_MODEL_NAME) -> None:
         from sentence_transformers import SentenceTransformer  # type: ignore
 
+        device = "cpu"
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                free_bytes, _ = torch.cuda.mem_get_info()
+                # Utilise CUDA uniquement s'il reste >= 2.5 Go libres (evite OOM quand vLLM tourne)
+                if free_bytes >= 2.5 * (1024**3):
+                    device = "cuda"
+        except Exception:
+            device = "cpu"
+
         self.name = model_name
-        self.model = SentenceTransformer(model_name, trust_remote_code=False)
+        self.device = device
+        print(f"[RAG] Chargement {model_name} sur {device}...")
+        self.model = SentenceTransformer(model_name, device=device, trust_remote_code=False)
 
     def encode(self, textes: list[str]) -> list[list[float]]:
         embs = self.model.encode(textes, normalize_embeddings=True, show_progress_bar=False)
