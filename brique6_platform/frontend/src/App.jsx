@@ -1,5 +1,27 @@
 import React, { useEffect, useState } from "react";
+import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { api } from "./api.js";
+import MarkdownMessage from "./MarkdownMessage.jsx";
+
+function detectLanguage(path) {
+  if (!path) return "python";
+  const low = path.toLowerCase();
+  if (low.endsWith(".py")) return "python";
+  if (low.endsWith(".md")) return "markdown";
+  if (low.endsWith(".json") || low.endsWith(".jsonl")) return "json";
+  if (low.endsWith(".jsx") || low.endsWith(".js")) return "jsx";
+  if (low.endsWith(".css")) return "css";
+  if (low.endsWith(".sh") || low.endsWith(".bash")) return "bash";
+  return "text";
+}
+
+function stripLineNumbers(numberedText) {
+  return (numberedText || "")
+    .split("\n")
+    .map((line) => line.replace(/^\s*\d+\s*\|\s?/, ""))
+    .join("\n");
+}
 
 const ROLES = ["dev", "testeur", "stagiaire", "admin"];
 const TYPES = [
@@ -283,16 +305,33 @@ export default function App() {
               {fileError && <div className="msg blocked" style={{ marginBottom: 10 }}>{fileError}</div>}
 
               {fileContent ? (
-                <div className="code-view">
-                  {fileContent.split("\n").map((line, i) => {
-                    const lineNo = parseInt(line.trim().split("|")[0], 10) || i + 1;
-                    const hl = lineNo >= highlightRange[0] && lineNo <= highlightRange[1];
-                    return (
-                      <span key={i} className={`code-line ${hl ? "hl" : ""}`}>
-                        {line}
-                      </span>
-                    );
-                  })}
+                <div className="code-view-prism">
+                  <SyntaxHighlighter
+                    language={detectLanguage(selectedFile)}
+                    style={vscDarkPlus}
+                    showLineNumbers
+                    wrapLines
+                    lineProps={(lineNumber) => {
+                      const hl = lineNumber >= highlightRange[0] && lineNumber <= highlightRange[1];
+                      return {
+                        style: {
+                          display: "block",
+                          backgroundColor: hl ? "rgba(99, 102, 241, 0.28)" : "transparent",
+                          borderLeft: hl ? "3px solid #6366f1" : "3px solid transparent",
+                          paddingLeft: "6px",
+                        },
+                      };
+                    }}
+                    customStyle={{
+                      margin: 0,
+                      borderRadius: "8px",
+                      fontSize: "12px",
+                      background: "#020617",
+                      maxHeight: "55vh",
+                    }}
+                  >
+                    {stripLineNumbers(fileContent)}
+                  </SyntaxHighlighter>
                 </div>
               ) : (
                 <div style={{ color: "var(--muted)", padding: 16 }}>
@@ -306,22 +345,18 @@ export default function App() {
                   <div style={{ marginTop: 12, fontWeight: 600, fontSize: 12 }}>
                     Diff unifie propose (aucune ecriture disque) :
                   </div>
-                  <div className="diff-view">
-                    {activeDiff.split("\n").map((l, idx) => (
-                      <span
-                        key={idx}
-                        className={
-                          l.startsWith("+") && !l.startsWith("+++")
-                            ? "diff-add"
-                            : l.startsWith("-") && !l.startsWith("---")
-                            ? "diff-del"
-                            : ""
-                        }
-                      >
-                        {l}
-                      </span>
-                    ))}
-                  </div>
+                  <SyntaxHighlighter
+                    language="diff"
+                    style={vscDarkPlus}
+                    customStyle={{
+                      marginTop: "6px",
+                      borderRadius: "8px",
+                      fontSize: "12px",
+                      background: "#020617",
+                    }}
+                  >
+                    {activeDiff}
+                  </SyntaxHighlighter>
                 </div>
               )}
 
@@ -370,7 +405,11 @@ export default function App() {
 
                 {messages.map((m, i) => (
                   <div key={i} className={`msg ${m.role} ${m.verdict === "BLOCKED" ? "blocked" : ""}`}>
-                    <div style={{ whiteSpace: "pre-wrap" }}>{m.content || "..."}</div>
+                    {m.role === "assistant" ? (
+                      <MarkdownMessage content={m.content} />
+                    ) : (
+                      <div style={{ whiteSpace: "pre-wrap" }}>{m.content}</div>
+                    )}
                     {m.role === "assistant" && (
                       <>
                         {m.sources && m.sources.length > 0 && (

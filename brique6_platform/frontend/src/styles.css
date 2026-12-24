@@ -138,3 +138,34 @@ textarea { resize: vertical; min-height: 62px; width: 100%; }
 table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
 th { color: var(--muted); font-weight: 600; }
+
+/* Rendu Markdown + Coloration syntaxique Prism */
+.md-body { line-height: 1.55; word-break: break-word; }
+.md-body p { margin: 0 0 8px 0; }
+.md-body p:last-child { margin-bottom: 0; }
+.md-body h1, .md-body h2, .md-body h3 { margin: 10px 0 6px 0; color: #f8fafc; font-weight: 700; }
+.md-body h2 { font-size: 15px; border-bottom: 1px solid var(--border); padding-bottom: 3px; }
+.md-body h3 { font-size: 14px; }
+.md-body ul, .md-body ol { margin: 4px 0 8px 18px; padding: 0; }
+.md-body li { margin-bottom: 3px; }
+.md-body blockquote {
+  margin: 6px 0; padding: 6px 10px;
+  border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 4px;
+}
+.md-inline-code {
+  font-family: var(--mono); font-size: 12px;
+  background: #020617; color: #93c5fd; padding: 1px 5px; border-radius: 4px;
+  border: 1px solid var(--border);
+}
+.md-code-wrap { margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.md-code-bar {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 4px 10px; background: #1e293b; color: var(--muted);
+  font-family: var(--mono); font-size: 11px; text-transform: lowercase;
+}
+.md-copy-btn {
+  background: transparent; color: #cbd5e1; border: 1px solid var(--border);
+  border-radius: 5px; padding: 2px 7px; font-size: 11px; cursor: pointer;
+}
+.md-copy-btn:hover { border-color: var(--accent); color: #fff; }
+.code-view-prism { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }

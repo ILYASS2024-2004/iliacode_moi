@@ -77,12 +77,14 @@ def _fallback_react_local(
                 diff_propose = obs_diff["diff"]
                 outils_utilises.append({"nom": "proposer_correction", "statut": "ok"})
 
-    # 2. Synthese fondee sur les passages RAG autorises
+    # 2. Synthese fondee sur les passages RAG autorises (format Markdown propre)
     if passages:
         top = passages[0]
-        extrait = " ".join(top["texte"].splitlines()[:4])[:280]
+        lang = "python" if top["source"].endswith(".py") else "markdown"
+        extrait = "\n".join(top["texte"].splitlines()[:8])
         morceaux_reponse.append(
-            f"D'apres `{top['source']}:{top['lignes'][0]}-{top['lignes'][1]}`, passage pertinent : {extrait}"
+            f"### Passage pertinent (`{top['source']}:{top['lignes'][0]}-{top['lignes'][1]}`)\n"
+            f"```{lang}\n{extrait}\n```"
         )
     else:
         morceaux_reponse.append(
@@ -90,7 +92,7 @@ def _fallback_react_local(
         )
 
     return {
-        "reponse": "\n".join(morceaux_reponse),
+        "reponse": "\n\n".join(morceaux_reponse),
         "sources": sources,
         "outils_utilises": outils_utilises,
         "diff_propose": diff_propose,
