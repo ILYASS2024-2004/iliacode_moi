@@ -17,25 +17,30 @@ from brique4_agent.schemas_json import SCHEMA_ETAPE_AGENT, valider_decision_agen
 from shared.config import DEPOT_DIR, MAX_MODEL_LEN
 
 MAX_TOURS_DEFAUT = 5
-SEUIL_CHROMA_PERTINENCE = 0.55
-SEUIL_BM25_PERTINENCE = 4.0
+SEUIL_CHROMA_FORT = 0.72
+SEUIL_BM25_PERTINENCE = 3.5
 
 _INDICES_DEPOT_RE = re.compile(
     r"(?i)(tickets/|facturation/|tests/|docs/|deploiement/|test_|clotur|valid|factur|"
-    r"tck-\d+|sla|remboursement|bareme|acces_prod|conventions|pytest|depot|repo|bug)"
+    r"tck-\d+|sla|remboursement|bareme|acces_prod|conventions|pytest|depot|repo|bug|"
+    r"tva|ttc|avoir|relance|prorata|filiale|priorite|doublon|escalad|blue/green|rollback)"
 )
 
 
 def _filtrer_passages_pertinents(query: str, passages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Ne conserve les passages RAG que s'ils sont reellement pertinents (evite le bruit sur du code generique)."""
+    """Ne conserve les passages RAG que s'il y a un vrai lien lexical ou explicite avec le depot.
+
+    Evite que la similarite cosinus elevee de Qwen3-Embedding (~0.55-0.65 meme hors sujet)
+    n'affiche des fichiers du depot sur des relances courtes ('plus d'explication', 'ecris hello').
+    """
     if not passages:
         return []
     mentionne_depot = bool(_INDICES_DEPOT_RE.search(query or ""))
     pertinents = [
         p
         for p in passages
-        if float(p.get("score_chroma", 0.0)) >= SEUIL_CHROMA_PERTINENCE
-        or float(p.get("score_bm25", 0.0)) >= SEUIL_BM25_PERTINENCE
+        if float(p.get("score_bm25", 0.0)) >= SEUIL_BM25_PERTINENCE
+        or (float(p.get("score_chroma", 0.0)) >= SEUIL_CHROMA_FORT and float(p.get("score_bm25", 0.0)) > 0.0)
     ]
     if pertinents:
         return pertinents
