@@ -1,6 +1,10 @@
 """Brique 2 - Quantification INT4 MANUELLE par GPTQ sur moteur_darija/ -> moteur_darija_gptq/.
 
-Conserve embed_tokens (E) et lm_head (U) en FP16 pour preserver les +399 tokens darija.
+Conserve embed_tokens (E) et lm_head (U) en FP16/BF16 pour preserver les +399 tokens darija.
+Supporte dans l'ordre :
+1. llmcompressor (GPTQModifier W4A16 officiel vLLM — 100 % compatible Python 3.12/3.13 sans compilation CUDA)
+2. gptqmodel
+3. auto_gptq
 """
 
 from __future__ import annotations
@@ -15,6 +19,55 @@ from shared.config import BASE_HF_MODEL, MOTEUR_DARIJA_DIR, MOTEUR_GPTQ_DIR
 PAD_TOKEN_ID_QWEN = 151643
 
 
+def _quantiser_llmcompressor(
+    src_str: str,
+    out_path: Path,
+    textes: list[str],
+    max_seq_len: int,
+) -> str:
+    """Quantification GPTQ INT4 (W4A16, group_size=128, lm_head/embed_tokens en FP16) via llmcompressor."""
+    from datasets import Dataset
+    from llmcompressor import oneshot
+    from llmcompressor.modifiers.quantization import GPTQModifier
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(src_str, trust_remote_code=False)
+    model = AutoModelForCausalLM.from_pretrained(
+        src_str,
+        device_map="auto",
+        torch_dtype="auto",
+    )
+
+    ds = Dataset.from_dict({"text": textes})
+    ds = ds.map(
+        lambda ex: tokenizer(
+            ex["text"],
+            padding=False,
+            truncation=True,
+            max_length=max_seq_len,
+            add_special_tokens=False,
+        ),
+        remove_columns=["text"],
+    )
+
+    recipe = GPTQModifier(
+        targets="Linear",
+        scheme="W4A16",
+        ignore=["lm_head"],
+    )
+
+    oneshot(
+        model=model,
+        dataset=ds,
+        recipe=recipe,
+        max_seq_length=max_seq_len,
+        num_calibration_samples=len(textes),
+        output_dir=str(out_path),
+    )
+    tokenizer.save_pretrained(out_path)
+    return "llmcompressor"
+
+
 def quantiser_gptq(
     source_model: str | Path | None = None,
     output_dir: str | Path = MOTEUR_GPTQ_DIR,
@@ -23,7 +76,7 @@ def quantiser_gptq(
     nb_exemples: int = 160,
     max_seq_len: int = 512,
 ) -> Path:
-    """Execute la quantification GPTQ INT4 manuelle (gptqmodel ou auto_gptq)."""
+    """Execute la quantification GPTQ INT4 manuelle (llmcompressor -> gptqmodel -> auto_gptq)."""
     import torch
     from transformers import AutoTokenizer
 
@@ -37,46 +90,48 @@ def quantiser_gptq(
     print(f"[GPTQ] Modele source : {src_str}")
     print(f"[GPTQ] Destination   : {out_path} (bits={bits}, group_size={group_size})")
 
-    tokenizer = AutoTokenizer.from_pretrained(src_str, trust_remote_code=False)
     textes = preparer_calibration(nb_exemples=nb_exemples)
-
-    calibration_dataset = [
-        tokenizer(t, truncation=True, max_length=max_seq_len)
-        for t in textes
-    ]
+    moteur_util = ""
+    vllm_quant_flag: str | None = None
 
     try:
-        from gptqmodel import GPTQModel, QuantizeConfig
+        import llmcompressor  # noqa: F401
 
-        quant_config = QuantizeConfig(
-            bits=bits,
-            group_size=group_size,
-            desc_act=False,
-            sym=True,
-        )
-        model = GPTQModel.load(src_str, quantize_config=quant_config)
-        model.quantize(calibration_dataset, batch_size=1)
-        model.save(str(out_path))
-        moteur_util = "gptqmodel"
+        print("[GPTQ] Backend selectionne : llmcompressor (GPTQModifier W4A16 officiel vLLM)")
+        moteur_util = _quantiser_llmcompressor(src_str, out_path, textes, max_seq_len=max_seq_len)
+        vllm_quant_flag = None  # vLLM auto-detecte compressed-tensors (Marlin INT4)
     except ImportError:
-        from auto_gptq import AutoGPTQForCausalLM, BaseQuantizeConfig  # type: ignore
+        tokenizer = AutoTokenizer.from_pretrained(src_str, trust_remote_code=False)
+        calibration_dataset = [
+            dict(tokenizer(t, truncation=True, max_length=max_seq_len))
+            for t in textes
+        ]
+        try:
+            from gptqmodel import GPTQModel, QuantizeConfig
 
-        quant_config = BaseQuantizeConfig(
-            bits=bits,
-            group_size=group_size,
-            desc_act=False,
-            sym=True,
-        )
-        model = AutoGPTQForCausalLM.from_pretrained(
-            src_str,
-            quantize_config=quant_config,
-            torch_dtype=torch.float16,
-        )
-        model.quantize(calibration_dataset, batch_size=1)
-        model.save_quantized(str(out_path), use_safetensors=True)
-        moteur_util = "auto_gptq"
+            print("[GPTQ] Backend selectionne : gptqmodel")
+            quant_config = QuantizeConfig(bits=bits, group_size=group_size, desc_act=False, sym=True)
+            model = GPTQModel.load(src_str, quantize_config=quant_config)
+            model.quantize(calibration_dataset, batch_size=1)
+            model.save(str(out_path))
+            tokenizer.save_pretrained(out_path)
+            moteur_util = "gptqmodel"
+            vllm_quant_flag = "gptq"
+        except ImportError:
+            from auto_gptq import AutoGPTQForCausalLM, BaseQuantizeConfig  # type: ignore
 
-    tokenizer.save_pretrained(out_path)
+            print("[GPTQ] Backend selectionne : auto_gptq")
+            quant_config = BaseQuantizeConfig(bits=bits, group_size=group_size, desc_act=False, sym=True)
+            model = AutoGPTQForCausalLM.from_pretrained(
+                src_str,
+                quantize_config=quant_config,
+                torch_dtype=torch.float16,
+            )
+            model.quantize(calibration_dataset, batch_size=1)
+            model.save_quantized(str(out_path), use_safetensors=True)
+            tokenizer.save_pretrained(out_path)
+            moteur_util = "auto_gptq"
+            vllm_quant_flag = "gptq"
 
     # Verifie pad_token_id dans config.json pour ne jamais masquer un token darija
     cfg_file = out_path / "config.json"
@@ -90,9 +145,10 @@ def quantiser_gptq(
         "source_model": src_str,
         "output_dir": str(out_path),
         "backend": moteur_util,
+        "vllm_quantization_flag": vllm_quant_flag,
         "bits": bits,
         "group_size": group_size,
-        "nb_calibration_samples": len(calibration_dataset),
+        "nb_calibration_samples": len(textes),
         "taille_disque_go": taille_go,
     }
     (out_path / "gptq_summary.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
