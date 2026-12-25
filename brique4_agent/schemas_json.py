@@ -64,9 +64,17 @@ def valider_decision_agent(brut: str | dict[str, Any]) -> dict[str, Any]:
     if not isinstance(obj, dict):
         raise ValueError("La decision de l'agent doit etre un objet JSON.")
 
+    # Normalise la variante frequente {"outil": "chercher_dans_depot", "args": {...}}
+    if "outil" in obj and obj.get("outil") in OUTILS_AUTORISES and "type" not in obj:
+        return {
+            "type": "outil",
+            "nom": obj["outil"],
+            "args": obj.get("args", {}) if isinstance(obj.get("args"), dict) else {},
+        }
+
     kind = obj.get("type")
     if kind == "outil":
-        nom = obj.get("nom")
+        nom = obj.get("nom") or obj.get("outil")
         args = obj.get("args", {})
         if nom not in OUTILS_AUTORISES:
             raise ValueError(f"Outil non autorise '{nom}'. Autorises : {OUTILS_AUTORISES}")
@@ -76,6 +84,22 @@ def valider_decision_agent(brut: str | dict[str, Any]) -> dict[str, Any]:
 
     if kind == "reponse":
         texte_rep = str(obj.get("texte", "")).strip()
+        # Si le modele a encapsule un appel d'outil JSON dans "texte", on l'execute reellement !
+        if any(outil in texte_rep for outil in OUTILS_AUTORISES):
+            inner_match = _JSON_BLOCK_RE.search(texte_rep)
+            if inner_match:
+                try:
+                    inner = json.loads(inner_match.group(0))
+                    if isinstance(inner, dict):
+                        nom_in = inner.get("nom") or inner.get("outil")
+                        if nom_in in OUTILS_AUTORISES:
+                            return {
+                                "type": "outil",
+                                "nom": nom_in,
+                                "args": inner.get("args", {}) if isinstance(inner.get("args"), dict) else {},
+                            }
+                except json.JSONDecodeError:
+                    pass
         sources = obj.get("sources", [])
         if not isinstance(sources, list):
             sources = [str(sources)]
