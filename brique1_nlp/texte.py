@@ -12,7 +12,34 @@ except ImportError:  # pragma: no cover
     ftfy = None
 
 # Marqueurs typiques d'un texte UTF-8 decode par erreur en Latin-1 / Windows-1252
-_MOJIBAKE_RE = re.compile(r"(?:Ã[\x80-\xbf]|Â[\x80-\xbf]|â[\x80-\xbf]{2}|Ø[\x80-\xbf]|Ù[\x80-\xbf])")
+_MOJIBAKE_RE = re.compile(r"(?:Ã[\x80-\xbf ]|Â[\x80-\xbf]|â[\x80-\xbf]{2}|Ø[\x80-\xbf]|Ù[\x80-\xbf])")
+_LATIN_RUN_RE = re.compile(r"[\x00-\xff]+")
+
+_MOJIBAKE_MAP = {
+    "Ã ": "à",
+    "Ã©": "é",
+    "Ã¨": "è",
+    "Ãª": "ê",
+    "Ã«": "ë",
+    "Ã¢": "â",
+    "Ã¤": "ä",
+    "Ã®": "î",
+    "Ã¯": "ï",
+    "Ã´": "ô",
+    "Ã¶": "ö",
+    "Ã¹": "ù",
+    "Ã»": "û",
+    "Ã¼": "ü",
+    "Ã§": "ç",
+    "Ã‰": "É",
+    "Ãˆ": "È",
+    "Ã€": "À",
+    "â€™": "'",
+    "â€œ": '"',
+    "â€": '"',
+    "â€“": "-",
+    "â€”": "—",
+}
 
 # Diacritiques arabes (harakat / tashkeel) et tatweel (kashida)
 _ARABIC_DIACRITICS_RE = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")
@@ -51,16 +78,27 @@ def reparer_mojibake(texte: str) -> str:
     if ftfy is not None:
         resultat = ftfy.fix_text(resultat)
 
-    # Repli deterministe si des sequences mojibake subsistent
+    # Repli deterministe segment par segment (fonctionne meme sur texte mixte FR + Arabe sans ftfy)
     if _MOJIBAKE_RE.search(resultat):
-        for enc in ("latin-1", "cp1252"):
-            try:
-                candidat = resultat.encode(enc).decode("utf-8")
-                if not _MOJIBAKE_RE.search(candidat):
-                    resultat = candidat
-                    break
-            except (UnicodeEncodeError, UnicodeDecodeError):
-                continue
+        def _fix_latin_run(match: re.Match[str]) -> str:
+            seg = match.group(0)
+            if not _MOJIBAKE_RE.search(seg):
+                return seg
+            for enc in ("latin-1", "cp1252"):
+                try:
+                    candidat = seg.encode(enc).decode("utf-8")
+                    if not _MOJIBAKE_RE.search(candidat):
+                        return candidat
+                except (UnicodeEncodeError, UnicodeDecodeError):
+                    continue
+            for mauvais, bon in _MOJIBAKE_MAP.items():
+                seg = seg.replace(mauvais, bon)
+            return seg
+
+        resultat = _LATIN_RUN_RE.sub(_fix_latin_run, resultat)
+        if _MOJIBAKE_RE.search(resultat):
+            for mauvais, bon in _MOJIBAKE_MAP.items():
+                resultat = resultat.replace(mauvais, bon)
 
     # Suppression des caracteres invisibles problematiques (zero-width, BOM residuel)
     resultat = resultat.replace("\ufeff", "").replace("\u200b", "").replace("\r\n", "\n").replace("\r", "\n")

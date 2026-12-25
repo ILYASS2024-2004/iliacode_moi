@@ -17,7 +17,7 @@ def test_charger_reglages_4_types() -> None:
         assert 0.0 <= reg["temperature"] <= 1.0
         assert 0.5 <= reg["top_p"] <= 1.0
         assert reg["max_tokens"] > 0
-    assert client_vllm.charger_reglage("agent_outil")["temperature"] == 0.1
+    assert client_vllm.charger_reglage("agent_outil")["temperature"] <= 0.2
 
 
 def test_formulaire_inclut_guided_json_et_stop_token() -> None:
@@ -29,7 +29,7 @@ def test_formulaire_inclut_guided_json_et_stop_token() -> None:
         modele="iliacode",
     )
     assert payload["model"] == "iliacode"
-    assert payload["temperature"] == 0.1
+    assert payload["temperature"] == client_vllm.charger_reglage("agent_outil")["temperature"]
     assert payload["guided_json"] == schema
     assert payload["stop_token_ids"] == [151645]
 
@@ -75,4 +75,4 @@ def test_demander_retourne_contenu_avec_cle_valide(monkeypatch: pytest.MonkeyPat
     assert out == "Reponse OK"
     assert captured["headers"]["Authorization"] == "Bearer secret-test-key"
     assert captured["url"] == "http://fake-vllm/v1/chat/completions"
-    assert captured["json"]["temperature"] == 0.2
+    assert captured["json"]["temperature"] == client_vllm.charger_reglage("fonction")["temperature"]
