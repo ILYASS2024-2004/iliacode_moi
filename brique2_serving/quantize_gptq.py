@@ -26,17 +26,25 @@ def _quantiser_llmcompressor(
     max_seq_len: int,
 ) -> str:
     """Quantification GPTQ INT4 (W4A16, group_size=128, lm_head/embed_tokens en FP16) via llmcompressor."""
+    import os
+    import torch
     from datasets import Dataset
     from llmcompressor import oneshot
     from llmcompressor.modifiers.quantization import GPTQModifier
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
     tokenizer = AutoTokenizer.from_pretrained(src_str, trust_remote_code=False)
-    model = AutoModelForCausalLM.from_pretrained(
-        src_str,
-        device_map="auto",
-        torch_dtype="auto",
-    )
+    # Limite la VRAM occupee par les poids a 10 GiB (offload CPU pour le reste)
+    # afin de garder ~12 GiB libres sur GPU L4 (22 GiB) pour l'inversion Cholesky de down_proj
+    load_kwargs: dict = {"device_map": "auto", "torch_dtype": "auto"}
+    if torch.cuda.is_available():
+        total_gib = torch.cuda.get_device_properties(0).total_memory / (1024**3)
+        if total_gib <= 26.0:
+            load_kwargs["max_memory"] = {0: "10GiB", "cpu": "45GiB"}
+
+    model = AutoModelForCausalLM.from_pretrained(src_str, **load_kwargs)
 
     ds = Dataset.from_dict({"text": textes})
     ds = ds.map(
@@ -54,6 +62,8 @@ def _quantiser_llmcompressor(
         targets="Linear",
         scheme="W4A16",
         ignore=["lm_head"],
+        dampening_frac=0.01,
+        offload_hessians=True,
     )
 
     oneshot(
