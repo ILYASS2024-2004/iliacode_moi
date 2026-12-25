@@ -1,8 +1,8 @@
-# Dependances lourdes GPU a installer UNIQUEMENT sur Google Colab (B1 & B2)
+# Dependances GPU Colab (hors vLLM qui tourne dans son propre venv Python 3.12 via uv)
 torch
 transformers
 peft
 accelerate
 datasets
 llmcompressor
-vllm
+uv
