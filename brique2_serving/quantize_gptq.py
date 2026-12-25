@@ -63,7 +63,6 @@ def _quantiser_llmcompressor(
         scheme="W4A16",
         ignore=["lm_head"],
         dampening_frac=0.01,
-        offload_hessians=True,
     )
 
     oneshot(
