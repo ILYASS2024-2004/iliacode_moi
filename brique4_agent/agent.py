@@ -9,7 +9,6 @@ from collections.abc import Callable
 from typing import Any
 
 from brique2_serving.client_vllm import demander
-from brique3_rag.rag_service import search_rag
 from brique4_agent.assembleur import assembler_fenetre
 from brique4_agent.outils import executer_outil
 from brique4_agent.prompt_systeme import construire_prompt_systeme
@@ -83,6 +82,12 @@ def _fallback_react_local(
 ) -> dict[str, Any]:
     """Repli local deterministe lorsque le serveur vLLM Colab n'est pas encore demarre."""
     q_low = query.lower()
+    if not passages and _INDICES_DEPOT_RE.search(query or ""):
+        _emit(on_event, "tool_start", {"nom": "chercher_dans_depot", "args": {"requete": query, "top_k": 3}})
+        obs_rag = executer_outil("chercher_dans_depot", {"requete": query, "top_k": 3}, role=role)
+        outils_utilises.append({"nom": "chercher_dans_depot", "statut": obs_rag.get("statut", "ok")})
+        _emit(on_event, "tool_end", {"nom": "chercher_dans_depot", "statut": obs_rag.get("statut")})
+        passages = _filtrer_passages_pertinents(query, obs_rag.get("passages", []))
     sources = _extraire_citations_passages(passages)
     diff_propose: str | None = None
     morceaux_reponse: list[str] = []
@@ -149,20 +154,12 @@ def run_agent(
     llm_fn: Callable[[list[dict[str, str]], dict[str, Any] | None], str] | None = None,
     max_tours: int = MAX_TOURS_DEFAUT,
 ) -> dict[str, Any]:
-    """Boucle ReAct (max 5 tours, T=0.1, guided_json) conforme a shared/FORMATS.txt."""
-    _emit(on_event, "rag_start", {"query": query, "role": role})
-    rag_res = search_rag(query, role=role, top_k=3)
-    passages = _filtrer_passages_pertinents(query, rag_res["passages"])
-    _emit(
-        on_event,
-        "rag_done",
-        {"nb_passages": len(passages), "passages_filtres_acl": rag_res["passages_filtres_acl"]},
-    )
-
+    """Boucle ReAct (max 5 tours, guided_json) : le RAG (`chercher_dans_depot`) est un outil appele a la demande."""
     system_prompt = construire_prompt_systeme()
+    passages: list[dict[str, Any]] = []
     observations: list[dict[str, Any]] = []
     outils_utilises: list[dict[str, Any]] = []
-    sources_collectees = _extraire_citations_passages(passages)
+    sources_collectees: list[str] = []
     diff_propose: str | None = None
 
     for tour in range(1, max_tours + 1):
@@ -183,7 +180,7 @@ def run_agent(
             else:
                 brut = demander(
                     messages=fenetre["messages"],
-                    type_demande=type_demande if tour == 1 and not passages else "agent_outil",
+                    type_demande=type_demande if tour == 1 else "agent_outil",
                     schema_json=SCHEMA_ETAPE_AGENT,
                 )
         except Exception as exc:
@@ -197,8 +194,11 @@ def run_agent(
             continue
 
         if decision["type"] == "reponse":
-            sources_finales = _nettoyer_sources_reelles(
-                list(dict.fromkeys(decision["sources"] + sources_collectees))
+            # Ne retourne des sources que si un outil du depot a reellement ete appele
+            sources_finales = (
+                _nettoyer_sources_reelles(list(dict.fromkeys(decision["sources"] + sources_collectees)))
+                if outils_utilises
+                else []
             )
             _emit(on_event, "final_answer", {"tour": tour, "sources": sources_finales})
             return {
@@ -208,7 +208,7 @@ def run_agent(
                 "diff_propose": diff_propose,
             }
 
-        # Appel d'un des 5 outils securises
+        # Appel d'un des 5 outils securises (dont chercher_dans_depot = RAG hybride + ACL)
         nom_outil = decision["nom"]
         args_outil = decision["args"]
         _emit(on_event, "tool_start", {"tour": tour, "nom": nom_outil, "args": args_outil})
@@ -220,6 +220,7 @@ def run_agent(
         if obs.get("citation") and obs["citation"] not in sources_collectees:
             sources_collectees.append(obs["citation"])
         if nom_outil == "chercher_dans_depot" and isinstance(obs.get("passages"), list):
+            passages = obs["passages"]
             for c in _extraire_citations_passages(obs["passages"]):
                 if c not in sources_collectees:
                     sources_collectees.append(c)

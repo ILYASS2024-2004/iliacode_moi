@@ -40,3 +40,12 @@ def test_boucle_agent_multi_tours_complete() -> None:
     assert "tickets/validation.py:185-189" in res["sources"]
     assert [o["nom"] for o in res["outils_utilises"]] == ["lancer_tests", "lire_fichier"]
     assert any(e["event"] == "final_answer" for e in evenements)
+
+
+def test_question_generique_sans_rag_ni_sources() -> None:
+    def fake_llm(messages: list[dict[str, str]], schema: dict[str, Any] | None) -> str:
+        return json.dumps({"type": "reponse", "texte": "```python\ndef saluer():\n    return 'hello'\n```", "sources": []})
+
+    res = run_agent(query="Ecris une fonction qui retourne hello", role="dev", llm_fn=fake_llm)
+    assert res["outils_utilises"] == []
+    assert res["sources"] == []
