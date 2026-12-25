@@ -14,9 +14,44 @@ from brique4_agent.assembleur import assembler_fenetre
 from brique4_agent.outils import executer_outil
 from brique4_agent.prompt_systeme import construire_prompt_systeme
 from brique4_agent.schemas_json import SCHEMA_ETAPE_AGENT, valider_decision_agent
-from shared.config import MAX_MODEL_LEN
+from shared.config import DEPOT_DIR, MAX_MODEL_LEN
 
 MAX_TOURS_DEFAUT = 5
+SEUIL_CHROMA_PERTINENCE = 0.55
+SEUIL_BM25_PERTINENCE = 4.0
+
+_INDICES_DEPOT_RE = re.compile(
+    r"(?i)(tickets/|facturation/|tests/|docs/|deploiement/|test_|clotur|valid|factur|"
+    r"tck-\d+|sla|remboursement|bareme|acces_prod|conventions|pytest|depot|repo|bug)"
+)
+
+
+def _filtrer_passages_pertinents(query: str, passages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ne conserve les passages RAG que s'ils sont reellement pertinents (evite le bruit sur du code generique)."""
+    if not passages:
+        return []
+    mentionne_depot = bool(_INDICES_DEPOT_RE.search(query or ""))
+    pertinents = [
+        p
+        for p in passages
+        if float(p.get("score_chroma", 0.0)) >= SEUIL_CHROMA_PERTINENCE
+        or float(p.get("score_bm25", 0.0)) >= SEUIL_BM25_PERTINENCE
+    ]
+    if pertinents:
+        return pertinents
+    return passages if mentionne_depot else []
+
+
+def _nettoyer_sources_reelles(sources: list[str]) -> list[str]:
+    """Supprime toute citation inventee par le LLM dont le fichier n'existe pas dans depot_entreprise/."""
+    valides: list[str] = []
+    for src in sources:
+        chemin = str(src).split(":", 1)[0].strip().replace("\\", "/")
+        if not chemin or ".." in chemin:
+            continue
+        if (DEPOT_DIR / chemin).is_file() and src not in valides:
+            valides.append(src)
+    return valides
 
 
 def _emit(on_event: Callable[[dict[str, Any]], None] | None, event_type: str, data: dict[str, Any]) -> None:
@@ -112,7 +147,7 @@ def run_agent(
     """Boucle ReAct (max 5 tours, T=0.1, guided_json) conforme a shared/FORMATS.txt."""
     _emit(on_event, "rag_start", {"query": query, "role": role})
     rag_res = search_rag(query, role=role, top_k=3)
-    passages = rag_res["passages"]
+    passages = _filtrer_passages_pertinents(query, rag_res["passages"])
     _emit(
         on_event,
         "rag_done",
@@ -143,7 +178,7 @@ def run_agent(
             else:
                 brut = demander(
                     messages=fenetre["messages"],
-                    type_demande="agent_outil",
+                    type_demande=type_demande if tour == 1 and not passages else "agent_outil",
                     schema_json=SCHEMA_ETAPE_AGENT,
                 )
         except Exception as exc:
@@ -157,7 +192,9 @@ def run_agent(
             continue
 
         if decision["type"] == "reponse":
-            sources_finales = list(dict.fromkeys(decision["sources"] + sources_collectees))
+            sources_finales = _nettoyer_sources_reelles(
+                list(dict.fromkeys(decision["sources"] + sources_collectees))
+            )
             _emit(on_event, "final_answer", {"tour": tour, "sources": sources_finales})
             return {
                 "reponse": decision["texte"],
