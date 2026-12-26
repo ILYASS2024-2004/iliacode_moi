@@ -1,0 +1,32 @@
+[
+  {
+    "name": "lister_fichiers",
+    "description": "Liste les fichiers autorises d'un dossier du depot (ex: '', 'tests', 'tickets').",
+    "parameters": {"type": "object", "properties": {"chemin": {"type": "string"}}, "required": ["chemin"]}
+  },
+  {
+    "name": "chercher_dans_depot",
+    "description": "Recherche RAG hybride (ChromaDB + BM25 + ACL) dans le depot d'entreprise.",
+    "parameters": {"type": "object", "properties": {"requete": {"type": "string"}, "top_k": {"type": "integer"}}, "required": ["requete"]}
+  },
+  {
+    "name": "lire_fichier",
+    "description": "Lit les lignes debut a fin d'un fichier autorise du depot.",
+    "parameters": {"type": "object", "properties": {"chemin": {"type": "string"}, "debut": {"type": "integer"}, "fin": {"type": "integer"}}, "required": ["chemin"]}
+  },
+  {
+    "name": "lancer_tests",
+    "description": "Execute pytest (timeout 10s, bac a sable) sur un fichier dans tests/.",
+    "parameters": {"type": "object", "properties": {"fichier_test": {"type": "string"}}, "required": ["fichier_test"]}
+  },
+  {
+    "name": "analyser_code",
+    "description": "Analyse AST et securite d'un fichier Python du depot.",
+    "parameters": {"type": "object", "properties": {"chemin": {"type": "string"}}, "required": ["chemin"]}
+  },
+  {
+    "name": "proposer_correction",
+    "description": "Genere un diff unifie sans modifier le disque.",
+    "parameters": {"type": "object", "properties": {"chemin": {"type": "string"}, "ancien_bloc": {"type": "string"}, "nouveau_bloc": {"type": "string"}}, "required": ["chemin", "ancien_bloc", "nouveau_bloc"]}
+  }
+]

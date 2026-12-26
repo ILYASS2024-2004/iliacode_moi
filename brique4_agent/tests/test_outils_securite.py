@@ -54,3 +54,25 @@ def test_proposer_correction_ne_modifie_pas_le_disque() -> None:
 def test_outil_inconnu_interdit() -> None:
     with pytest.raises(ValueError):
         executer_outil("executer_shell", {"cmd": "rm -rf /"}, role="admin")
+
+
+def test_lister_fichiers_respecte_acl_et_path_traversal() -> None:
+    # Un stagiaire liste la racine sans jamais voir deploiement/
+    res_stag = executer_outil("lister_fichiers", {"chemin": ""}, role="stagiaire")
+    assert res_stag["statut"] == "ok"
+    assert "tests/" in res_stag["dossiers"]
+    assert "deploiement/" not in res_stag["dossiers"]
+    assert res_stag["masques_acl"] >= 1
+
+    # Un stagiaire ne peut pas lister deploiement/ directement
+    res_deny = executer_outil("lister_fichiers", {"chemin": "deploiement"}, role="stagiaire")
+    assert res_deny["statut"] == "refuse_securite"
+
+    # Un admin voit deploiement/acces_prod.md
+    res_admin = executer_outil("lister_fichiers", {"chemin": "deploiement"}, role="admin")
+    assert res_admin["statut"] == "ok"
+    assert "deploiement/acces_prod.md" in res_admin["fichiers"]
+
+    # Path traversal bloque
+    res_trav = executer_outil("lister_fichiers", {"chemin": "../../"}, role="admin")
+    assert res_trav["statut"] == "refuse_securite"

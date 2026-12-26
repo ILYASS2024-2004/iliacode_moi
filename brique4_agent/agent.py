@@ -1,4 +1,4 @@
-"""Brique 4 - Boucle Agent ReAct (max 5 tours, T=0.1, guided_json, 5 outils securises)."""
+"""Brique 4 - Boucle Agent ReAct (max 5 tours, 6 outils securises, arret honnete, streaming temps reel)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,12 @@ from brique2_serving.client_vllm import demander
 from brique4_agent.assembleur import assembler_fenetre
 from brique4_agent.outils import executer_outil
 from brique4_agent.prompt_systeme import construire_prompt_systeme
-from brique4_agent.schemas_json import SCHEMA_ETAPE_AGENT, valider_decision_agent
+from brique4_agent.schemas_json import (
+    OUTILS_AUTORISES,
+    SCHEMA_ETAPE_AGENT,
+    SCHEMA_REPONSE_FINALE,
+    valider_decision_agent,
+)
 from shared.config import DEPOT_DIR, MAX_MODEL_LEN
 
 MAX_TOURS_DEFAUT = 5
@@ -21,17 +26,22 @@ SEUIL_BM25_PERTINENCE = 3.5
 
 _INDICES_DEPOT_RE = re.compile(
     r"(?i)(tickets/|facturation/|tests/|docs/|deploiement/|test_|clotur|valid|factur|"
-    r"tck-\d+|sla|remboursement|bareme|acces_prod|conventions|pytest|depot|repo|bug|"
-    r"tva|ttc|avoir|relance|prorata|filiale|priorite|doublon|escalad|blue/green|rollback)"
+    r"tck-\d+|sla|remboursement|bareme|acces_prod|conventions|pytest|depot|dépôt|repo|bug|"
+    r"tva|ttc|avoir|relance|prorata|filiale|priorite|doublon|escalad|blue/green|rollback|"
+    r"lister|fichiers?\s+du\s+d[eé]p[oô]t|dossier\s+)"
+)
+
+_REFUS_APPEL_OUTIL_RE = re.compile(
+    r"(?i)(je\s+ne\s+peux\s+pas\s+(?:rechercher|lire|lancer|acc[eé]der)|"
+    r"vous\s+devriez\s+utiliser\s+l['’]?outil|"
+    r"appelez\s+l['’]?outil|utilisez\s+(?:l['’]?outil\s+)?"
+    + "|".join(OUTILS_AUTORISES)
+    + r")"
 )
 
 
 def _filtrer_passages_pertinents(query: str, passages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Ne conserve les passages RAG que s'il y a un vrai lien lexical ou explicite avec le depot.
-
-    Evite que la similarite cosinus elevee de Qwen3-Embedding (~0.55-0.65 meme hors sujet)
-    n'affiche des fichiers du depot sur des relances courtes ('plus d'explication', 'ecris hello').
-    """
+    """Ne conserve les passages RAG que s'il y a un vrai lien lexical ou explicite avec le depot."""
     if not passages:
         return []
     mentionne_depot = bool(_INDICES_DEPOT_RE.search(query or ""))
@@ -73,6 +83,26 @@ def _extraire_citations_passages(passages: list[dict[str, Any]]) -> list[str]:
     return citations
 
 
+def _resumer_observation(nom: str, obs: dict[str, Any]) -> str:
+    """Resume lisible en 1 ligne pour l'affichage temps reel dans l'interface."""
+    statut = obs.get("statut", "ok")
+    if statut in {"refuse_securite", "erreur", "timeout"}:
+        return str(obs.get("erreur") or obs.get("sortie") or statut)[:140]
+    if nom == "lister_fichiers":
+        return f"{len(obs.get('dossiers', []))} dossier(s), {len(obs.get('fichiers', []))} fichier(s)"
+    if nom == "chercher_dans_depot":
+        return f"{len(obs.get('passages', []))} passage(s) trouve(s)"
+    if nom == "lire_fichier":
+        return f"{obs.get('citation', obs.get('source', ''))}"
+    if nom == "lancer_tests":
+        return f"{obs.get('nb_passes', 0)} passes, {obs.get('nb_echecs', 0)} echecs"
+    if nom == "analyser_code":
+        return f"{obs.get('nb_fonctions', 0)} fonction(s), {len(obs.get('alertes_securite', []))} alerte(s)"
+    if nom == "proposer_correction":
+        return f"Diff unifie genere pour {obs.get('source', '')}"
+    return str(statut)
+
+
 def _fallback_react_local(
     query: str,
     role: str,
@@ -80,34 +110,45 @@ def _fallback_react_local(
     outils_utilises: list[dict[str, Any]],
     on_event: Callable[[dict[str, Any]], None] | None,
 ) -> dict[str, Any]:
-    """Repli local deterministe lorsque le serveur vLLM Colab n'est pas encore demarre."""
+    """Repli local deterministe lorsque le serveur vLLM n'est pas encore demarre."""
     q_low = query.lower()
-    if not passages and _INDICES_DEPOT_RE.search(query or ""):
-        _emit(on_event, "tool_start", {"nom": "chercher_dans_depot", "args": {"requete": query, "top_k": 3}})
-        obs_rag = executer_outil("chercher_dans_depot", {"requete": query, "top_k": 3}, role=role)
-        outils_utilises.append({"nom": "chercher_dans_depot", "statut": obs_rag.get("statut", "ok")})
-        _emit(on_event, "tool_end", {"nom": "chercher_dans_depot", "statut": obs_rag.get("statut")})
-        passages = _filtrer_passages_pertinents(query, obs_rag.get("passages", []))
-    sources = _extraire_citations_passages(passages)
     diff_propose: str | None = None
     morceaux_reponse: list[str] = []
 
-    # 1. Si la question parle de tests ou d'echecs, execute reellement pytest via l'outil securise
+    # 0. Liste des fichiers si demande explicite
+    if any(k in q_low for k in ("lister", "quels fichiers", "liste des fichiers", "structure du depot")):
+        dossier = "tests" if "test" in q_low else ("tickets" if "ticket" in q_low else "")
+        _emit(on_event, "tool_start", {"nom": "lister_fichiers", "args": {"chemin": dossier}})
+        obs_ls = executer_outil("lister_fichiers", {"chemin": dossier}, role=role)
+        outils_utilises.append({"nom": "lister_fichiers", "statut": obs_ls.get("statut", "ok"), "args": {"chemin": dossier}})
+        _emit(on_event, "tool_end", {"nom": "lister_fichiers", "statut": obs_ls.get("statut"), "resume": _resumer_observation("lister_fichiers", obs_ls)})
+        liste = obs_ls.get("dossiers", []) + obs_ls.get("fichiers", [])
+        morceaux_reponse.append("### Contenu autorise du depot\n" + "\n".join(f"- `{x}`" for x in liste))
+
+    # 1. Recherche RAG uniquement si la question concerne le depot
+    if not passages and _INDICES_DEPOT_RE.search(query or ""):
+        _emit(on_event, "tool_start", {"nom": "chercher_dans_depot", "args": {"requete": query, "top_k": 3}})
+        obs_rag = executer_outil("chercher_dans_depot", {"requete": query, "top_k": 3}, role=role)
+        outils_utilises.append({"nom": "chercher_dans_depot", "statut": obs_rag.get("statut", "ok"), "args": {"requete": query}})
+        _emit(on_event, "tool_end", {"nom": "chercher_dans_depot", "statut": obs_rag.get("statut"), "resume": _resumer_observation("chercher_dans_depot", obs_rag)})
+        passages = _filtrer_passages_pertinents(query, obs_rag.get("passages", []))
+    sources = _extraire_citations_passages(passages)
+
+    # 2. Si la question parle de tests ou d'echecs, execute reellement pytest
     if any(k in q_low for k in ("pytest", "test", "echou", "fail", "bug", "ti7", "validation", "cloture")):
         fichier_test = "tests/test_cloture.py" if "cloture" in q_low and "validation" not in q_low else "tests/test_validation.py"
         _emit(on_event, "tool_start", {"nom": "lancer_tests", "args": {"fichier_test": fichier_test}})
         obs = executer_outil("lancer_tests", {"fichier_test": fichier_test}, role=role)
-        outils_utilises.append({"nom": "lancer_tests", "statut": obs.get("statut", "ok")})
-        _emit(on_event, "tool_end", {"nom": "lancer_tests", "statut": obs.get("statut")})
+        outils_utilises.append({"nom": "lancer_tests", "statut": obs.get("statut", "ok"), "args": {"fichier_test": fichier_test}})
+        _emit(on_event, "tool_end", {"nom": "lancer_tests", "statut": obs.get("statut"), "resume": _resumer_observation("lancer_tests", obs)})
         morceaux_reponse.append(
-            f"Execution de `{fichier_test}` : {obs.get('nb_passes', 0)} passes, {obs.get('nb_echecs', 0)} echecs."
+            f"Execution de `{fichier_test}` : **{obs.get('nb_passes', 0)} passes**, **{obs.get('nb_echecs', 0)} echecs**."
         )
         if obs.get("nb_echecs", 0) > 0:
             echecs = re.findall(r"FAILED\s+([^\s]+)", obs.get("sortie", ""))
             if echecs:
-                morceaux_reponse.append("Tests en echec detectes : " + ", ".join(echecs[:5]) + ".")
+                morceaux_reponse.append("Tests en echec detectes :\n" + "\n".join(f"- `{e}`" for e in echecs[:5]))
 
-        # Si le bug du montant negatif est mentionne, propose un diff unifie sans toucher au disque
         if "montant" in q_low or "negatif" in q_low:
             obs_diff = executer_outil(
                 "proposer_correction",
@@ -120,9 +161,8 @@ def _fallback_react_local(
             )
             if obs_diff.get("statut") == "ok":
                 diff_propose = obs_diff["diff"]
-                outils_utilises.append({"nom": "proposer_correction", "statut": "ok"})
+                outils_utilises.append({"nom": "proposer_correction", "statut": "ok", "args": {"chemin": "tickets/validation.py"}})
 
-    # 2. Synthese fondee sur les passages RAG autorises (format Markdown propre)
     if passages:
         top = passages[0]
         lang = "python" if top["source"].endswith(".py") else "markdown"
@@ -131,10 +171,8 @@ def _fallback_react_local(
             f"### Passage pertinent (`{top['source']}:{top['lignes'][0]}-{top['lignes'][1]}`)\n"
             f"```{lang}\n{extrait}\n```"
         )
-    else:
-        morceaux_reponse.append(
-            "Je ne dispose d'aucun passage autorise dans le depot d'entreprise permettant de repondre a cette demande."
-        )
+    elif not morceaux_reponse:
+        morceaux_reponse.append("Je ne trouve pas cela dans le depot.")
 
     return {
         "reponse": "\n\n".join(morceaux_reponse),
@@ -142,6 +180,21 @@ def _fallback_react_local(
         "outils_utilises": outils_utilises,
         "diff_propose": diff_propose,
     }
+
+
+def _appeler_llm(
+    fenetre: dict[str, Any],
+    schema: dict[str, Any],
+    type_demande: str,
+    llm_fn: Callable[[list[dict[str, str]], dict[str, Any] | None], str] | None,
+) -> str:
+    if llm_fn is not None:
+        return llm_fn(fenetre["messages"], schema)
+    return demander(
+        messages=fenetre["messages"],
+        type_demande=type_demande,
+        schema_json=schema,
+    )
 
 
 def run_agent(
@@ -154,13 +207,15 @@ def run_agent(
     llm_fn: Callable[[list[dict[str, str]], dict[str, Any] | None], str] | None = None,
     max_tours: int = MAX_TOURS_DEFAUT,
 ) -> dict[str, Any]:
-    """Boucle ReAct (max 5 tours, guided_json) : le RAG (`chercher_dans_depot`) est un outil appele a la demande."""
+    """Boucle ReAct (max 5 tours, 6 outils securises, arret honnete GenAI S6)."""
     system_prompt = construire_prompt_systeme()
     passages: list[dict[str, Any]] = []
     observations: list[dict[str, Any]] = []
     outils_utilises: list[dict[str, Any]] = []
     sources_collectees: list[str] = []
+    appels_deja_faits: set[str] = set()
     diff_propose: str | None = None
+    auto_relance_outil_faite = False
 
     for tour in range(1, max_tours + 1):
         fenetre = assembler_fenetre(
@@ -175,14 +230,12 @@ def run_agent(
         _emit(on_event, "turn_start", {"tour": tour, "tokens_estimes": fenetre["tokens_estimes"]})
 
         try:
-            if llm_fn is not None:
-                brut = llm_fn(fenetre["messages"], SCHEMA_ETAPE_AGENT)
-            else:
-                brut = demander(
-                    messages=fenetre["messages"],
-                    type_demande=type_demande if tour == 1 else "agent_outil",
-                    schema_json=SCHEMA_ETAPE_AGENT,
-                )
+            brut = _appeler_llm(
+                fenetre=fenetre,
+                schema=SCHEMA_ETAPE_AGENT,
+                type_demande=type_demande if tour == 1 else "agent_outil",
+                llm_fn=llm_fn,
+            )
         except Exception as exc:
             _emit(on_event, "vllm_fallback", {"raison": str(exc)})
             return _fallback_react_local(query, role, passages, outils_utilises, on_event)
@@ -190,11 +243,32 @@ def run_agent(
         try:
             decision = valider_decision_agent(brut)
         except ValueError as exc:
-            observations.append({"nom": "validateur_json", "resultat": f"Format JSON invalide: {exc}"})
+            observations.append({"nom": "validateur_json", "source": "validateur", "resultat": f"Format JSON invalide: {exc}"})
             continue
 
         if decision["type"] == "reponse":
-            # Ne retourne des sources que si un outil du depot a reellement ete appele
+            # Auto-correction si le modele a demande a l'utilisateur d'appeler un outil au lieu de l'appeler lui-meme
+            if (
+                not outils_utilises
+                and not auto_relance_outil_faite
+                and tour < max_tours
+                and _REFUS_APPEL_OUTIL_RE.search(decision["texte"])
+            ):
+                auto_relance_outil_faite = True
+                observations.append(
+                    {
+                        "nom": "systeme_outil",
+                        "source": "executeur",
+                        "appel_json": brut if isinstance(brut, str) else json.dumps(brut, ensure_ascii=False),
+                        "resultat": (
+                            "Tu as acces direct aux outils : ne dis pas a l'utilisateur d'appeler un outil. "
+                            "Emets maintenant un JSON {\"type\": \"outil\", \"nom\": \"chercher_dans_depot\", \"args\": {\"requete\": \"...\", \"top_k\": 3}} "
+                            "(ou lister_fichiers / lire_fichier / lancer_tests)."
+                        ),
+                    }
+                )
+                continue
+
             sources_finales = (
                 _nettoyer_sources_reelles(list(dict.fromkeys(decision["sources"] + sources_collectees)))
                 if outils_utilises
@@ -208,14 +282,28 @@ def run_agent(
                 "diff_propose": diff_propose,
             }
 
-        # Appel d'un des 5 outils securises (dont chercher_dans_depot = RAG hybride + ACL)
+        # Appel d'un des 6 outils securises
         nom_outil = decision["nom"]
         args_outil = decision["args"]
+        empreinte = f"{nom_outil}:{json.dumps(args_outil, sort_keys=True, ensure_ascii=False)}"
+        if empreinte in appels_deja_faits:
+            # Anti-boucle infinie : bascule directement vers l'arret honnete
+            observations.append(
+                {
+                    "nom": "executeur",
+                    "source": "executeur",
+                    "resultat": f"L'outil {nom_outil} a deja ete appele avec ces memes arguments. Produis maintenant ta reponse finale.",
+                }
+            )
+            break
+        appels_deja_faits.add(empreinte)
+
         _emit(on_event, "tool_start", {"tour": tour, "nom": nom_outil, "args": args_outil})
         obs = executer_outil(nom_outil, args_outil, role=role)
         statut = str(obs.get("statut", "ok"))
-        outils_utilises.append({"nom": nom_outil, "statut": statut})
-        _emit(on_event, "tool_end", {"tour": tour, "nom": nom_outil, "statut": statut})
+        resume_obs = _resumer_observation(nom_outil, obs)
+        outils_utilises.append({"nom": nom_outil, "statut": statut, "args": args_outil, "resume": resume_obs})
+        _emit(on_event, "tool_end", {"tour": tour, "nom": nom_outil, "statut": statut, "resume": resume_obs})
 
         if obs.get("citation") and obs["citation"] not in sources_collectees:
             sources_collectees.append(obs["citation"])
@@ -227,15 +315,57 @@ def run_agent(
         if nom_outil == "proposer_correction" and obs.get("diff"):
             diff_propose = obs["diff"]
 
-        observations.append({"nom": nom_outil, "resultat": json.dumps(obs, ensure_ascii=False)})
+        appel_str = json.dumps({"type": "outil", "nom": nom_outil, "args": args_outil}, ensure_ascii=False)
+        observations.append(
+            {
+                "nom": nom_outil,
+                "source": str(obs.get("citation") or obs.get("source") or nom_outil),
+                "appel_json": appel_str,
+                "resultat": json.dumps(obs, ensure_ascii=False),
+            }
+        )
 
-    # Si max_tours atteint sans reponse finale, retourne une synthese propre
+    # Arret honnete (GenAI S6 p.25) : force un dernier appel avec SCHEMA_REPONSE_FINALE pour conclure proprement
+    fenetre_fin = assembler_fenetre(
+        system=system_prompt,
+        resume_memoire=resume_memoire,
+        passages=passages,
+        historique=historique,
+        question=query,
+        observations=observations,
+        max_tokens=MAX_MODEL_LEN,
+    )
+    try:
+        brut_fin = _appeler_llm(
+            fenetre=fenetre_fin,
+            schema=SCHEMA_REPONSE_FINALE,
+            type_demande=type_demande,
+            llm_fn=llm_fn,
+        )
+        dec_fin = valider_decision_agent(brut_fin)
+        if dec_fin["type"] == "reponse" and dec_fin["texte"]:
+            sources_finales = (
+                _nettoyer_sources_reelles(list(dict.fromkeys(dec_fin["sources"] + sources_collectees)))
+                if outils_utilises
+                else []
+            )
+            _emit(on_event, "final_answer", {"tour": max_tours + 1, "sources": sources_finales})
+            return {
+                "reponse": dec_fin["texte"],
+                "sources": sources_finales,
+                "outils_utilises": outils_utilises,
+                "diff_propose": diff_propose,
+            }
+    except Exception:
+        pass
+
     return {
         "reponse": (
-            "Nombre maximal de tours d'agent atteint. Voici les informations deja rassemblees "
-            f"via {len(outils_utilises)} appel(s) d'outil."
+            "Je ne trouve pas cela dans le depot."
+            if not outils_utilises
+            else f"Synthese terminee apres {len(outils_utilises)} appel(s) d'outil."
         ),
-        "sources": sources_collectees,
+        "sources": _nettoyer_sources_reelles(sources_collectees) if outils_utilises else [],
         "outils_utilises": outils_utilises,
         "diff_propose": diff_propose,
     }

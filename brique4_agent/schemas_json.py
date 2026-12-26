@@ -1,4 +1,4 @@
-"""Brique 4 - Schemas JSON stricts (appel outil vs reponse finale) pour guided_json vLLM."""
+"""Brique 4 - Schemas JSON stricts (appel outil vs reponse finale) pour decodage contraint vLLM."""
 
 from __future__ import annotations
 
@@ -7,12 +7,25 @@ import re
 from typing import Any
 
 OUTILS_AUTORISES = (
+    "lister_fichiers",
     "chercher_dans_depot",
     "lire_fichier",
     "lancer_tests",
     "analyser_code",
     "proposer_correction",
 )
+
+# Schema reduit utilise pour l'arret honnete (GenAI S6 p.25) quand max_tours est atteint
+SCHEMA_REPONSE_FINALE: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["type", "texte", "sources"],
+    "properties": {
+        "type": {"const": "reponse"},
+        "texte": {"type": "string"},
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+}
 
 SCHEMA_ETAPE_AGENT: dict[str, Any] = {
     "oneOf": [
@@ -22,24 +35,107 @@ SCHEMA_ETAPE_AGENT: dict[str, Any] = {
             "required": ["type", "nom", "args"],
             "properties": {
                 "type": {"const": "outil"},
-                "nom": {"type": "string", "enum": list(OUTILS_AUTORISES)},
-                "args": {"type": "object"},
+                "nom": {"const": "lister_fichiers"},
+                "args": {
+                    "type": "object",
+                    "properties": {"chemin": {"type": "string"}},
+                    "required": ["chemin"],
+                },
             },
         },
         {
             "type": "object",
             "additionalProperties": False,
-            "required": ["type", "texte", "sources"],
+            "required": ["type", "nom", "args"],
             "properties": {
-                "type": {"const": "reponse"},
-                "texte": {"type": "string"},
-                "sources": {"type": "array", "items": {"type": "string"}},
+                "type": {"const": "outil"},
+                "nom": {"const": "chercher_dans_depot"},
+                "args": {
+                    "type": "object",
+                    "properties": {
+                        "requete": {"type": "string"},
+                        "top_k": {"type": "integer"},
+                    },
+                    "required": ["requete"],
+                },
             },
         },
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["type", "nom", "args"],
+            "properties": {
+                "type": {"const": "outil"},
+                "nom": {"const": "lire_fichier"},
+                "args": {
+                    "type": "object",
+                    "properties": {
+                        "chemin": {"type": "string"},
+                        "debut": {"type": "integer"},
+                        "fin": {"type": "integer"},
+                    },
+                    "required": ["chemin"],
+                },
+            },
+        },
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["type", "nom", "args"],
+            "properties": {
+                "type": {"const": "outil"},
+                "nom": {"const": "lancer_tests"},
+                "args": {
+                    "type": "object",
+                    "properties": {"fichier_test": {"type": "string"}},
+                    "required": ["fichier_test"],
+                },
+            },
+        },
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["type", "nom", "args"],
+            "properties": {
+                "type": {"const": "outil"},
+                "nom": {"const": "analyser_code"},
+                "args": {
+                    "type": "object",
+                    "properties": {"chemin": {"type": "string"}},
+                    "required": ["chemin"],
+                },
+            },
+        },
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["type", "nom", "args"],
+            "properties": {
+                "type": {"const": "outil"},
+                "nom": {"const": "proposer_correction"},
+                "args": {
+                    "type": "object",
+                    "properties": {
+                        "chemin": {"type": "string"},
+                        "ancien_bloc": {"type": "string"},
+                        "nouveau_bloc": {"type": "string"},
+                    },
+                    "required": ["chemin", "ancien_bloc", "nouveau_bloc"],
+                },
+            },
+        },
+        SCHEMA_REPONSE_FINALE,
     ]
 }
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
+
+
+def _extraire_args(obj: dict[str, Any]) -> dict[str, Any]:
+    raw = obj.get("args")
+    if raw is None:
+        raw = obj.get("arguments", {})
+    return raw if isinstance(raw, dict) else {}
 
 
 def valider_decision_agent(brut: str | dict[str, Any]) -> dict[str, Any]:
@@ -64,27 +160,36 @@ def valider_decision_agent(brut: str | dict[str, Any]) -> dict[str, Any]:
     if not isinstance(obj, dict):
         raise ValueError("La decision de l'agent doit etre un objet JSON.")
 
-    # Normalise la variante frequente {"outil": "chercher_dans_depot", "args": {...}}
+    # Variante GenAI S6 : {"outil": "...", "arguments": {...}} ou {"outil": "...", "args": {...}}
     if "outil" in obj and obj.get("outil") in OUTILS_AUTORISES and "type" not in obj:
         return {
             "type": "outil",
-            "nom": obj["outil"],
-            "args": obj.get("args", {}) if isinstance(obj.get("args"), dict) else {},
+            "nom": str(obj["outil"]),
+            "args": _extraire_args(obj),
+        }
+
+    # Variante GenAI S6 : {"reponse": "..."}
+    if "reponse" in obj and "type" not in obj:
+        sources = obj.get("sources", [])
+        if not isinstance(sources, list):
+            sources = [str(sources)]
+        return {
+            "type": "reponse",
+            "texte": str(obj.get("reponse", "")).strip(),
+            "sources": [str(s) for s in sources if str(s).strip()],
         }
 
     kind = obj.get("type")
     if kind == "outil":
         nom = obj.get("nom") or obj.get("outil")
-        args = obj.get("args", {})
+        args = _extraire_args(obj)
         if nom not in OUTILS_AUTORISES:
             raise ValueError(f"Outil non autorise '{nom}'. Autorises : {OUTILS_AUTORISES}")
-        if not isinstance(args, dict):
-            raise ValueError("Le champ 'args' doit etre un objet JSON.")
-        return {"type": "outil", "nom": nom, "args": args}
+        return {"type": "outil", "nom": str(nom), "args": args}
 
     if kind == "reponse":
-        texte_rep = str(obj.get("texte", "")).strip()
-        # Si le modele a encapsule un appel d'outil JSON dans "texte", on l'execute reellement !
+        texte_rep = str(obj.get("texte", obj.get("reponse", ""))).strip()
+        # Si le modele a encapsule un appel d'outil JSON dans "texte", on l'execute reellement
         if any(outil in texte_rep for outil in OUTILS_AUTORISES):
             inner_match = _JSON_BLOCK_RE.search(texte_rep)
             if inner_match:
@@ -95,8 +200,8 @@ def valider_decision_agent(brut: str | dict[str, Any]) -> dict[str, Any]:
                         if nom_in in OUTILS_AUTORISES:
                             return {
                                 "type": "outil",
-                                "nom": nom_in,
-                                "args": inner.get("args", {}) if isinstance(inner.get("args"), dict) else {},
+                                "nom": str(nom_in),
+                                "args": _extraire_args(inner),
                             }
                 except json.JSONDecodeError:
                     pass

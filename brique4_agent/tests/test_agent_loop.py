@@ -49,3 +49,24 @@ def test_question_generique_sans_rag_ni_sources() -> None:
     res = run_agent(query="Ecris une fonction qui retourne hello", role="dev", llm_fn=fake_llm)
     assert res["outils_utilises"] == []
     assert res["sources"] == []
+
+
+def test_arret_honnete_apres_max_tours() -> None:
+    appels = {"n": 0}
+
+    def fake_llm(messages: list[dict[str, str]], schema: dict[str, Any] | None) -> str:
+        appels["n"] += 1
+        # Au dernier appel (arret honnete), le schema n'autorise que 'reponse' (pas de oneOf)
+        if schema and "oneOf" not in schema:
+            return json.dumps(
+                {
+                    "type": "reponse",
+                    "texte": "Synthese finale apres inspection du dossier tests.",
+                    "sources": [],
+                }
+            )
+        return json.dumps({"outil": "lister_fichiers", "arguments": {"chemin": "tests" if appels["n"] == 1 else "tickets"}})
+
+    res = run_agent(query="Liste tous les fichiers", role="dev", llm_fn=fake_llm, max_tours=2)
+    assert "Synthese finale" in res["reponse"]
+    assert [o["nom"] for o in res["outils_utilises"]] == ["lister_fichiers", "lister_fichiers"]

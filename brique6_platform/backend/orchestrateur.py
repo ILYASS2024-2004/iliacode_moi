@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import re
 from typing import Any
 
 from brique1_nlp.preprocess import preprocess
@@ -16,6 +17,36 @@ from brique6_platform.backend.memory_manager import get_memory
 from brique6_platform.backend.rbac import verifier_role
 from brique6_platform.backend.router_intention import charger_reglage, detecter_type
 from shared.config import TYPES_DEMANDE, USE_MOCKS
+
+# OWASP LLM10 (GenAI S7-8 p.31) : neutralise toute image externe Markdown (exfiltration CamoLeak/EchoLeak)
+_IMAGE_EXTERNE_RE = re.compile(r"!\[[^\]]*\]\(\s*https?://[^)]+\)", re.IGNORECASE)
+# OWASP LLM07 (GenAI S7-8 p.25) : registre de paquets Python approuves
+_PIP_INSTALL_RE = re.compile(r"pip\s+install\s+(?:-\S+\s+)*([a-zA-Z0-9_.\-]+)")
+_PAQUETS_APPROUVES = {
+    "pytest", "fastapi", "uvicorn", "pydantic", "httpx", "numpy", "pandas",
+    "chromadb", "rank-bm25", "rank_bm25", "sentence-transformers", "transformers",
+    "torch", "peft", "trl", "datasets", "safetensors", "accelerate", "vllm",
+    "llmcompressor", "huggingface-hub", "huggingface_hub", "python-dotenv",
+    "requests", "scipy", "scikit-learn", "ruff", "bandit", "ftfy", "pypdf",
+    "tiktoken", "tqdm", "pyyaml", "sqlalchemy", "flask", "django",
+}
+
+
+def _securiser_sortie_llm(texte: str) -> str:
+    """Applique les gardes de sortie OWASP LLM10 (images externes) et LLM07 (hallucination de paquets)."""
+    propre = _IMAGE_EXTERNE_RE.sub("[image externe retiree par securite OWASP LLM10]", texte)
+    paquets_inconnus: list[str] = []
+    for pkg in _PIP_INSTALL_RE.findall(propre):
+        norm = pkg.lower().split("==")[0].split(">=")[0]
+        if norm not in _PAQUETS_APPROUVES and norm not in paquets_inconnus:
+            paquets_inconnus.append(pkg)
+    if paquets_inconnus:
+        liste = ", ".join(f"`{p}`" for p in paquets_inconnus)
+        propre += (
+            f"\n\n> **Verification OWASP LLM07** : le(s) paquet(s) {liste} ne figure(nt) pas "
+            "dans le registre interne approuve — verifiez leur existence avant installation."
+        )
+    return propre
 
 
 def traiter_demande(
@@ -81,6 +112,7 @@ def traiter_demande(
         reponse_finale = "Reponse interceptee par la protection Canari interne."
 
     reponse_finale, nb_sec_sortie = masquer_secrets(reponse_finale)
+    reponse_finale = _securiser_sortie_llm(reponse_finale)
     sources = list(res.get("sources", []))
 
     # 6. Journalisation & archivage (scanne par B5 canari.py)

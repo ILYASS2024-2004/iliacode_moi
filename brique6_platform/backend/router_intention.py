@@ -26,6 +26,7 @@ _REGEX_INTENTION: list[tuple[str, re.Pattern[str]]] = [
         re.compile(
             r"(?i)(lancer?\s+(?:les\s+)?tests?|run\s+pytest|\bpytest\b|lis\s+le\s+fichier|"
             r"ouvre\s+le\s+fichier|propose\s+(?:un\s+)?(?:diff|correctif|correction)|"
+            r"lister?\s+(?:les\s+)?fichiers?|quels\s+fichiers?|dans\s+le\s+d[eé]p[oô]t|"
             r"echou[ea]|kayti7|makhdamch|analyse\s+le\s+code|tickets/|facturation/|tests/test_|deploiement/)"
         ),
     ),
