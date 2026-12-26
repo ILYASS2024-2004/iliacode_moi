@@ -173,13 +173,32 @@ def _env_sandbox_tests() -> dict[str, str]:
     return env_propre
 
 
-def _outil_lancer_tests(args: dict[str, Any], role: str) -> dict[str, Any]:
-    fichier_test = str(args.get("fichier_test") or args.get("chemin") or "tests/test_validation.py").strip()
-    timeout = min(PYTEST_TIMEOUT_S, max(1, int(args.get("timeout", PYTEST_TIMEOUT_S))))
-    cible, rel = verifier_chemin_securise(fichier_test, role=role)
+_NODEID_SAFE_RE = re.compile(r"^[A-Za-z0-9_:\[\]\-.]+$")
 
-    if not rel.startswith("tests/") or not rel.endswith(".py"):
-        raise PermissionError("lancer_tests est borne strictement aux fichiers Python de tests/.")
+
+def _outil_lancer_tests(args: dict[str, Any], role: str) -> dict[str, Any]:
+    brut_test = str(args.get("fichier_test") or args.get("chemin") or "tests/test_validation.py").strip()
+    timeout = min(PYTEST_TIMEOUT_S, max(1, int(args.get("timeout", PYTEST_TIMEOUT_S))))
+
+    # Supporte la syntaxe standard pytest : "tests/test_cloture.py::test_nom" ou le dossier "tests/"
+    selecteur = ""
+    if "::" in brut_test:
+        brut_fichier, selecteur = brut_test.split("::", 1)
+        brut_fichier = brut_fichier.strip()
+        selecteur = selecteur.strip()
+        if not selecteur or not _NODEID_SAFE_RE.match(selecteur):
+            raise ValueError(f"Selecteur de test pytest invalide : {selecteur!r}")
+    else:
+        brut_fichier = brut_test
+
+    if brut_fichier.rstrip("/") in {"tests", "depot_entreprise/tests"}:
+        cible_dir, rel = _verifier_dossier_securise("tests", role=role)
+        cible_pytest = str(cible_dir)
+    else:
+        cible, rel = verifier_chemin_securise(brut_fichier, role=role)
+        if not rel.startswith("tests/") or not rel.endswith(".py"):
+            raise PermissionError("lancer_tests est borne strictement aux fichiers Python de tests/.")
+        cible_pytest = f"{cible}::{selecteur}" if selecteur else str(cible)
 
     try:
         proc = subprocess.run(
@@ -187,7 +206,7 @@ def _outil_lancer_tests(args: dict[str, Any], role: str) -> dict[str, Any]:
                 sys.executable,
                 "-m",
                 "pytest",
-                str(cible),
+                cible_pytest,
                 "-q",
                 "--tb=short",
                 "--no-header",

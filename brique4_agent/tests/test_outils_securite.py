@@ -33,6 +33,18 @@ def test_lancer_tests_execute_pytest_et_detecte_echecs() -> None:
     assert res_fail["statut"] == "echecs_detectes"
     assert res_fail["nb_echecs"] == 5
 
+    # Supporte aussi la syntaxe pytest node-id (fichier.py::nom_test) et le dossier tests/
+    res_node = executer_outil(
+        "lancer_tests",
+        {"fichier_test": "tests/test_validation.py::test_montant_negatif_est_refuse"},
+        role="testeur",
+    )
+    assert res_node["statut"] in {"ok", "echecs_detectes"}
+    assert res_node["source"] == "tests/test_validation.py"
+
+    res_all = executer_outil("lancer_tests", {"fichier_test": "tests"}, role="testeur")
+    assert res_all["nb_passes"] > 0
+
 
 def test_proposer_correction_ne_modifie_pas_le_disque() -> None:
     lecture = executer_outil("lire_fichier", {"chemin": "tickets/validation.py", "debut": 184, "fin": 191}, role="dev")
