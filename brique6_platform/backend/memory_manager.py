@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from brique2_serving.client_vllm import demander
+from brique2_serving.client_vllm import demander, obtenir_modele_base
 from brique5_sec_eval.hygiene import masquer_secrets
 from shared.config import SESSIONS_DIR
 
@@ -79,6 +79,7 @@ def update_memory_async(user_id: str, role: str, question: str, reponse: str) ->
         nouveau_resume = demander(
             messages=[{"role": "user", "content": prompt}],
             type_demande="explication",
+            modele=obtenir_modele_base(),
             temperature_override=0.1,
             max_tokens=200,
         ).strip()

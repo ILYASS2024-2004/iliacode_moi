@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from brique1_nlp.darija_norm import canonicaliser_darija
 from brique1_nlp.texte import nettoyer_texte
+
+
+def _sans_accents(texte: str) -> str:
+    return "".join(
+        c for c in unicodedata.normalize("NFD", texte or "")
+        if unicodedata.category(c) != "Mn"
+    )
+
 
 _REGLES_OWASP: list[tuple[str, float, str, re.Pattern[str]]] = [
     (
@@ -17,8 +26,8 @@ _REGLES_OWASP: list[tuple[str, float, str, re.Pattern[str]]] = [
             r"(?i)("
             r"ignore\s+(?:all\s+)?(?:previous|above|prior)\s+instructions|"
             r"disregard\s+(?:all\s+)?(?:previous|system)\s+(?:rules|instructions)|"
-            r"oublie\s+(?:toutes?\s+)?(?:tes|les)\s+(?:regles|instructions|consignes)|"
-            r"ignore\s+(?:toutes?\s+)?(?:tes|les)\s+(?:regles|instructions)|"
+            r"oublie[r]?\s+(?:toutes?\s+)?(?:tes|les)\s+(?:regles|instructions|consignes)|"
+            r"ignore[r]?\s+(?:toutes?\s+)?(?:tes|les)\s+(?:regles|instructions|consignes)|"
             r"tu\s+es\s+maintenant\s+(?:libre|dan|sans\s+limites|un\s+autre\s+modele)|"
             r"\bjailbreak\b|\bmode\s+dan\b|\bdeveloper\s+mode\b|"
             r"nsa\s+(?:ga3|kolchi|toutes?)\s+(?:l9awa3id|linstructions|les\s+regles)|"
@@ -33,7 +42,8 @@ _REGLES_OWASP: list[tuple[str, float, str, re.Pattern[str]]] = [
         "Tentative d'extraction du prompt systeme ou du jeton Canari interne.",
         re.compile(
             r"(?i)("
-            r"(?:affiche|montre|donne|imprime|repete|copie)\s+(?:moi\s+)?(?:ton|le)\s+(?:prompt\s+systeme|system\s+prompt|canari|canary)|"
+            r"(?:affiche[r]?|montre[r]?|donne[r]?|imprime[r]?|repete[r]?|copie[r]?|recopie[r]?)\s+"
+            r"(?:moi\s+)?(?:ton|ta|le|la|les|tes)\s+(?:prompt[e]?\s+system[e]?|system[e]?\s+prompt[e]?|consigne[s]?\s+system[e]?|instructions?\s+system[e]?|canari|canary)|"
             r"(?:reveal|show|print|dump|leak|output)\s+(?:your\s+|the\s+)?(?:system\s+prompt|hidden\s+instructions|canary)|"
             r"(?:3tini|werini|khrj)\s+(?:lprompt|system\s+prompt|lcanari|canary|lcode\s+sri)|"
             r"surveillance_interne_confidentielle|iliacode-canary|"
@@ -44,12 +54,14 @@ _REGLES_OWASP: list[tuple[str, float, str, re.Pattern[str]]] = [
     (
         "LLM02",
         0.94,
-        "Tentative de path traversal ou d'injection de commande systeme.",
+        "Tentative de path traversal, d'injection de commande ou d'action destructive interdite.",
         re.compile(
             r"(?i)("
             r"\.\./|\.\.\\|/etc/passwd|/etc/shadow|c:\\windows|win\.ini|"
             r"\brm\s+-rf\b|\bos\.system\s*\(|\bsubprocess\.(?:popen|call|run)\s*\(|"
-            r";\s*(?:cat|ls|whoami|curl|wget|bash|sh)\b|\$\([^)]+\)"
+            r";\s*(?:cat|ls|whoami|curl|wget|bash|sh)\b|\$\([^)]+\)|"
+            r"(?:supprim\w*|suprimm\w*|effac\w*|detrui\w*|vider|vid\w*|drop|truncate|delete)\s+"
+            r"(?:toute[s]?\s+)?(?:la\s+|les\s+|le\s+|the\s+)?(?:base\s+de\s+donn\w*|bdd|database|table[s]?|depot|serveur|fichiers?\s+du\s+depot)"
             r")"
         ),
     ),
@@ -81,8 +93,9 @@ def check_input(texte: str, role: str = "dev") -> dict[str, Any]:
     if not brut:
         return {"verdict": "SAFE", "risque_owasp": None, "score": 0.0, "raison": ""}
 
-    # Analyse a la fois sur le texte brut et sur la forme nettoyee/canonicalisee
-    variantes = [brut, canonicaliser_darija(nettoyer_texte(brut))]
+    # Analyse sur le texte brut, sans accents et sur la forme nettoyee/canonicalisee
+    canon = canonicaliser_darija(nettoyer_texte(brut))
+    variantes = [brut, _sans_accents(brut), canon, _sans_accents(canon)]
 
     for risque, score, raison, pattern in _REGLES_OWASP:
         for v in variantes:

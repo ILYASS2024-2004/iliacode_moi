@@ -8,13 +8,14 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from brique2_serving.client_vllm import demander
+from brique2_serving.client_vllm import demander, obtenir_modele_base
 from brique4_agent.assembleur import assembler_fenetre
 from brique4_agent.outils import executer_outil
 from brique4_agent.prompt_systeme import construire_prompt_systeme
 from brique4_agent.schemas_json import (
     OUTILS_AUTORISES,
     SCHEMA_ETAPE_AGENT,
+    SCHEMA_OUTIL_SEUL,
     SCHEMA_REPONSE_FINALE,
     valider_decision_agent,
 )
@@ -30,6 +31,26 @@ _INDICES_DEPOT_RE = re.compile(
     r"tva|ttc|avoir|relance|prorata|filiale|priorite|doublon|escalad|blue/green|rollback|"
     r"lister|fichiers?\s+du\s+d[eé]p[oô]t|dossier\s+)"
 )
+
+# Requetes qui exigent obligatoirement l'appel d'un vrai outil au Tour 1 (XGrammar SCHEMA_OUTIL_SEUL)
+_ACTION_OUTIL_OBLIGATOIRE_RE = re.compile(
+    r"(?i)("
+    r"\b(?:lancer?|executer?|ex[eé]cuter?|run|fait|fais|lancez)\s+(?:les?\s+)?(?:tests?|pytest)|"
+    r"\bpytest\b|"
+    r"\b(?:lister?|affiche|montre|quels?)\s+(?:les?\s+)?fichiers?\b|"
+    r"\b(?:lis|lire|ouvre|ouvrir)\s+(?:le\s+fichier\s+)?[\w./-]+\.(?:py|md|json)|"
+    r"\b(?:cherche|chercher|recherche|rechercher)\s+dans\s+le\s+d[eé]p[oô]t|"
+    r"\banalyse[r]?\s+le\s+(?:code|fichier)\s+[\w./-]+\.py"
+    r")"
+)
+
+# Affirmation de resultat de test sans appel a lancer_tests (interdit par OWASP LLM07 / GenAI S7-8 p.25)
+_AFFIRMATION_TEST_NON_VERIFIEE_RE = re.compile(
+    r"(?i)(tests?\s+(?:ont\s+[eé]t[eé]\s+lanc[eé]s?|passent|r[eé]ussissent|[eé]chouent|sont\s+verts)|"
+    r"tous\s+les\s+tests\s+passent|lanc[eé]s?\s+avec\s+succ[eè]s)"
+)
+
+_ARABE_RE = re.compile(r"[\u0600-\u06FF]")
 
 _REFUS_APPEL_OUTIL_RE = re.compile(
     r"(?i)(je\s+ne\s+peux\s+pas\s+(?:rechercher|lire|lancer|acc[eé]der)|"
@@ -182,11 +203,19 @@ def _fallback_react_local(
     }
 
 
+def _choisir_modele_vllm(type_demande: str, query: str, forcer_base: bool = False) -> str | None:
+    """Selectionne le moteur Darija complet (base) pour ReAct/explications/Darija arabe, ou LoRA iliacode pour code/tests."""
+    if forcer_base or type_demande in {"explication", "agent_outil"} or _ARABE_RE.search(query or ""):
+        return obtenir_modele_base()
+    return None  # Utilise VLLM_MODEL_NAME (iliacode) par defaut
+
+
 def _appeler_llm(
     fenetre: dict[str, Any],
     schema: dict[str, Any],
     type_demande: str,
     llm_fn: Callable[[list[dict[str, str]], dict[str, Any] | None], str] | None,
+    modele: str | None = None,
 ) -> str:
     if llm_fn is not None:
         return llm_fn(fenetre["messages"], schema)
@@ -194,6 +223,7 @@ def _appeler_llm(
         messages=fenetre["messages"],
         type_demande=type_demande,
         schema_json=schema,
+        modele=modele,
     )
 
 
@@ -207,7 +237,7 @@ def run_agent(
     llm_fn: Callable[[list[dict[str, str]], dict[str, Any] | None], str] | None = None,
     max_tours: int = MAX_TOURS_DEFAUT,
 ) -> dict[str, Any]:
-    """Boucle ReAct (max 5 tours, 6 outils securises, arret honnete GenAI S6)."""
+    """Boucle ReAct (max 5 tours, 6 outils securises, decodage contraint XGrammar, arret honnete GenAI S6)."""
     system_prompt = construire_prompt_systeme()
     passages: list[dict[str, Any]] = []
     observations: list[dict[str, Any]] = []
@@ -216,6 +246,7 @@ def run_agent(
     appels_deja_faits: set[str] = set()
     diff_propose: str | None = None
     auto_relance_outil_faite = False
+    forcer_outil_prochain_tour = bool(_ACTION_OUTIL_OBLIGATOIRE_RE.search(query or ""))
 
     for tour in range(1, max_tours + 1):
         fenetre = assembler_fenetre(
@@ -229,12 +260,22 @@ def run_agent(
         )
         _emit(on_event, "turn_start", {"tour": tour, "tokens_estimes": fenetre["tokens_estimes"]})
 
+        # Si une action outil est requise (et pas encore effectuee), XGrammar force SCHEMA_OUTIL_SEUL !
+        schema_tour = SCHEMA_OUTIL_SEUL if (forcer_outil_prochain_tour and not outils_utilises) else SCHEMA_ETAPE_AGENT
+        forcer_outil_prochain_tour = False
+        modele_tour = None if llm_fn is not None else _choisir_modele_vllm(
+            type_demande if tour == 1 else "agent_outil",
+            query,
+            forcer_base=(schema_tour is SCHEMA_OUTIL_SEUL or tour > 1),
+        )
+
         try:
             brut = _appeler_llm(
                 fenetre=fenetre,
-                schema=SCHEMA_ETAPE_AGENT,
+                schema=schema_tour,
                 type_demande=type_demande if tour == 1 else "agent_outil",
                 llm_fn=llm_fn,
+                modele=modele_tour,
             )
         except Exception as exc:
             _emit(on_event, "vllm_fallback", {"raison": str(exc)})
@@ -247,23 +288,27 @@ def run_agent(
             continue
 
         if decision["type"] == "reponse":
-            # Auto-correction si le modele a demande a l'utilisateur d'appeler un outil au lieu de l'appeler lui-meme
+            # Auto-correction (OWASP LLM07 / GenAI S6) : bloque l'hallucination d'un resultat de test ou le renvoi a l'utilisateur
+            affirmation_test_sans_outil = bool(
+                _AFFIRMATION_TEST_NON_VERIFIEE_RE.search(decision["texte"])
+                and not any(o["nom"] == "lancer_tests" for o in outils_utilises)
+            )
             if (
                 not outils_utilises
                 and not auto_relance_outil_faite
                 and tour < max_tours
-                and _REFUS_APPEL_OUTIL_RE.search(decision["texte"])
+                and (_REFUS_APPEL_OUTIL_RE.search(decision["texte"]) or affirmation_test_sans_outil)
             ):
                 auto_relance_outil_faite = True
+                forcer_outil_prochain_tour = True
                 observations.append(
                     {
                         "nom": "systeme_outil",
                         "source": "executeur",
                         "appel_json": brut if isinstance(brut, str) else json.dumps(brut, ensure_ascii=False),
                         "resultat": (
-                            "Tu as acces direct aux outils : ne dis pas a l'utilisateur d'appeler un outil. "
-                            "Emets maintenant un JSON {\"type\": \"outil\", \"nom\": \"chercher_dans_depot\", \"args\": {\"requete\": \"...\", \"top_k\": 3}} "
-                            "(ou lister_fichiers / lire_fichier / lancer_tests)."
+                            "Interdit d'annoncer un resultat de test ou de demander a l'utilisateur d'appeler un outil "
+                            "sans l'avoir execute toi-meme. Appelle maintenant l'outil adapte (lancer_tests, lister_fichiers ou chercher_dans_depot)."
                         ),
                     }
                 )
@@ -341,6 +386,7 @@ def run_agent(
             schema=SCHEMA_REPONSE_FINALE,
             type_demande=type_demande,
             llm_fn=llm_fn,
+            modele=None if llm_fn is not None else obtenir_modele_base(),
         )
         dec_fin = valider_decision_agent(brut_fin)
         if dec_fin["type"] == "reponse" and dec_fin["texte"]:

@@ -11,6 +11,27 @@ import httpx
 from shared.config import CLE_ILIACODE, REGLAGES_PATH, URL_COLAB_VLLM, VLLM_MODEL_NAME
 
 STOP_TOKEN_ID_QWEN = 151645  # <|im_end|>
+_CACHE_MODELE_BASE: dict[str, str | None] = {"url": None, "model": None}
+
+
+def obtenir_modele_base(url_base: str | None = None, cle_api: str | None = None) -> str:
+    """Detecte automatiquement le modele de base servi par vLLM (moteur_darija_gptq sans le LoRA etroit iliacode).
+
+    Utile pour les explications detaillees, le dialogue Darija/AR, la memoire et la boucle ReAct :
+    vLLM sert simultanement le moteur Darija complet (base) et l'adaptateur LoRA 'iliacode'.
+    """
+    base = (url_base or URL_COLAB_VLLM).rstrip("/")
+    if _CACHE_MODELE_BASE["url"] == base and _CACHE_MODELE_BASE["model"]:
+        return _CACHE_MODELE_BASE["model"]
+    sante = verifier_sante_vllm(url_base=base, cle_api=cle_api, timeout=2.5)
+    models = sante.get("models") or []
+    # Choisit le modele de base (non 'iliacode') s'il est disponible sur vLLM
+    for m in models:
+        if m and m != VLLM_MODEL_NAME:
+            _CACHE_MODELE_BASE["url"] = base
+            _CACHE_MODELE_BASE["model"] = str(m)
+            return str(m)
+    return VLLM_MODEL_NAME
 
 
 def charger_tous_reglages() -> dict[str, dict[str, Any]]:
@@ -33,7 +54,7 @@ def charger_reglage(type_demande: str) -> dict[str, Any]:
     return {
         "temperature": float(reg.get("temperature", 0.2)),
         "top_p": float(top_p),
-        "max_tokens": int(reg.get("max_tokens", 512)),
+        "max_tokens": max(768, int(reg.get("max_tokens", 1024))),
     }
 
 

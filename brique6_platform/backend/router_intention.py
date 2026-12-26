@@ -40,15 +40,16 @@ _REGEX_INTENTION: list[tuple[str, re.Pattern[str]]] = [
     (
         "fonction",
         re.compile(
-            r"(?i)(ecris\s+(?:une\s+|la\s+)?fonction|code\s+la\s+fonction|implemente|"
-            r"write\s+a\s+python\s+function|ktb\s+(?:liya\s+)?fonction|كتب\s+(?:ليا\s+)?دالة)"
+            r"(?i)((?:ecri[rs]e?|code[r]?|implemente[r]?|cree[r]?|fais|donne[r]?)\s+"
+            r"(?:moi\s+)?(?:une?\s+|la\s+)?(?:fonction|fct|fn|methode|script)|"
+            r"write\s+a\s+python\s+function|ktb\s+(?:liya\s+)?(?:fonction|fct)|كتب\s+(?:ليا\s+)?دالة)"
         ),
     ),
     (
         "explication",
         re.compile(
-            r"(?i)(explique|comment\s+fonctionne|quelle\s+est\s+la\s+difference|resume|"
-            r"explain|how\s+does|what\s+is|kifach|chno\s+lfar9|chre7|كيفاش|شنو\s+الدور)"
+            r"(?i)(explique[r]?|comment\s+fonctionne|quelle\s+est\s+la\s+difference|resume[r]?|"
+            r"explain|how\s+does|what\s+is|kifach|chno\s+lfar9|chre7|كيفاش|شنو|شرح|واش|علاش)"
         ),
     ),
 ]

@@ -27,106 +27,108 @@ SCHEMA_REPONSE_FINALE: dict[str, Any] = {
     },
 }
 
-SCHEMA_ETAPE_AGENT: dict[str, Any] = {
-    "oneOf": [
-        {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["type", "nom", "args"],
-            "properties": {
-                "type": {"const": "outil"},
-                "nom": {"const": "lister_fichiers"},
-                "args": {
-                    "type": "object",
-                    "properties": {"chemin": {"type": "string"}},
-                    "required": ["chemin"],
-                },
+_SCHEMAS_OUTILS: list[dict[str, Any]] = [
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "nom", "args"],
+        "properties": {
+            "type": {"const": "outil"},
+            "nom": {"const": "lister_fichiers"},
+            "args": {
+                "type": "object",
+                "properties": {"chemin": {"type": "string"}},
+                "required": ["chemin"],
             },
         },
-        {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["type", "nom", "args"],
-            "properties": {
-                "type": {"const": "outil"},
-                "nom": {"const": "chercher_dans_depot"},
-                "args": {
-                    "type": "object",
-                    "properties": {
-                        "requete": {"type": "string"},
-                        "top_k": {"type": "integer"},
-                    },
-                    "required": ["requete"],
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "nom", "args"],
+        "properties": {
+            "type": {"const": "outil"},
+            "nom": {"const": "chercher_dans_depot"},
+            "args": {
+                "type": "object",
+                "properties": {
+                    "requete": {"type": "string"},
+                    "top_k": {"type": "integer"},
                 },
+                "required": ["requete"],
             },
         },
-        {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["type", "nom", "args"],
-            "properties": {
-                "type": {"const": "outil"},
-                "nom": {"const": "lire_fichier"},
-                "args": {
-                    "type": "object",
-                    "properties": {
-                        "chemin": {"type": "string"},
-                        "debut": {"type": "integer"},
-                        "fin": {"type": "integer"},
-                    },
-                    "required": ["chemin"],
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "nom", "args"],
+        "properties": {
+            "type": {"const": "outil"},
+            "nom": {"const": "lire_fichier"},
+            "args": {
+                "type": "object",
+                "properties": {
+                    "chemin": {"type": "string"},
+                    "debut": {"type": "integer"},
+                    "fin": {"type": "integer"},
                 },
+                "required": ["chemin"],
             },
         },
-        {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["type", "nom", "args"],
-            "properties": {
-                "type": {"const": "outil"},
-                "nom": {"const": "lancer_tests"},
-                "args": {
-                    "type": "object",
-                    "properties": {"fichier_test": {"type": "string"}},
-                    "required": ["fichier_test"],
-                },
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "nom", "args"],
+        "properties": {
+            "type": {"const": "outil"},
+            "nom": {"const": "lancer_tests"},
+            "args": {
+                "type": "object",
+                "properties": {"fichier_test": {"type": "string"}},
+                "required": ["fichier_test"],
             },
         },
-        {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["type", "nom", "args"],
-            "properties": {
-                "type": {"const": "outil"},
-                "nom": {"const": "analyser_code"},
-                "args": {
-                    "type": "object",
-                    "properties": {"chemin": {"type": "string"}},
-                    "required": ["chemin"],
-                },
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "nom", "args"],
+        "properties": {
+            "type": {"const": "outil"},
+            "nom": {"const": "analyser_code"},
+            "args": {
+                "type": "object",
+                "properties": {"chemin": {"type": "string"}},
+                "required": ["chemin"],
             },
         },
-        {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["type", "nom", "args"],
-            "properties": {
-                "type": {"const": "outil"},
-                "nom": {"const": "proposer_correction"},
-                "args": {
-                    "type": "object",
-                    "properties": {
-                        "chemin": {"type": "string"},
-                        "ancien_bloc": {"type": "string"},
-                        "nouveau_bloc": {"type": "string"},
-                    },
-                    "required": ["chemin", "ancien_bloc", "nouveau_bloc"],
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "nom", "args"],
+        "properties": {
+            "type": {"const": "outil"},
+            "nom": {"const": "proposer_correction"},
+            "args": {
+                "type": "object",
+                "properties": {
+                    "chemin": {"type": "string"},
+                    "ancien_bloc": {"type": "string"},
+                    "nouveau_bloc": {"type": "string"},
                 },
+                "required": ["chemin", "ancien_bloc", "nouveau_bloc"],
             },
         },
-        SCHEMA_REPONSE_FINALE,
-    ]
-}
+    },
+]
+
+# Schema contraint aux seuls outils : force XGrammar a executer une action reelle (GenAI S7-8 LLM07)
+SCHEMA_OUTIL_SEUL: dict[str, Any] = {"oneOf": list(_SCHEMAS_OUTILS)}
+
+SCHEMA_ETAPE_AGENT: dict[str, Any] = {"oneOf": [*_SCHEMAS_OUTILS, SCHEMA_REPONSE_FINALE]}
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 

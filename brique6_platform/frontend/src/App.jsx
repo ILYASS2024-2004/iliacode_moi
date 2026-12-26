@@ -337,7 +337,7 @@ export default function App() {
 
     setQuestion("");
     setStreaming(true);
-    const hist = messages.slice(-4).map((m) => ({ role: m.role, content: m.content }));
+    const hist = messages.slice(-6).map((m) => ({ role: m.role, content: m.content }));
     const assistantIdx = messages.length + 1;
 
     setMessages((prev) => [

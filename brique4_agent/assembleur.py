@@ -100,14 +100,14 @@ def assembler_fenetre(
         t_obs += compter_tokens(txt_obs)
         obs_msgs.append({"role": "user", "content": txt_obs})
 
-    # 2 derniers echanges bruts (au plus 4 messages : user/assistant x2)
+    # 3 derniers echanges bruts (au plus 6 messages : user/assistant x3)
     hist_msgs: list[dict[str, str]] = []
     t_hist = 0
-    for msg in (historique or [])[-4:]:
+    for msg in (historique or [])[-6:]:
         role = msg.get("role", "user")
         if role not in {"user", "assistant"}:
             continue
-        contenu = _tronquer_tokens(str(msg.get("content", "")), 260)
+        contenu = _tronquer_tokens(str(msg.get("content", "")), 350)
         t_hist += compter_tokens(contenu)
         hist_msgs.append({"role": role, "content": contenu})
 
